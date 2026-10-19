@@ -4,5 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rspotify = { version = "=0.16.1", features = ["cli", "env-file"] }
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros"] }
 sqlx = "0.9.0"
-tokio = "1.53.2"
+rspotify-model = "0.16.1"
+anyhow = "1.0.104"
+dotenvy = "0.15.7"

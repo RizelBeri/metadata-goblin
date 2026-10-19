@@ -3,4 +3,4 @@
 *.db
 *.db-shm
 *.db-wal
-token.json
+.spotify_token_cache.json
