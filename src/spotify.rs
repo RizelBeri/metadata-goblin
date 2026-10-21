@@ -1,2 +1,2 @@
 pub mod auth;
-mod client;
+pub mod client;
