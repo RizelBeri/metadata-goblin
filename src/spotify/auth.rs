@@ -7,8 +7,10 @@ use rspotify::{AuthCodePkceSpotify, Config, Credentials, OAuth, prelude::*, scop
 pub async fn connect() -> Result<AuthCodePkceSpotify> {
     dotenvy::dotenv().ok();
 
-    let spotify_client_id = dotenvy::var("SPOTIFY_CLIENT_ID").context("SPOTIFY_CLIENT_ID not set, see .env")?;
-    let spotify_redirect_uri = dotenvy::var("SPOTIFY_REDIRECT_URI").context("SPOTIFY_REDIRECT_URI not set, see .env")?;
+    let spotify_client_id =
+        dotenvy::var("SPOTIFY_CLIENT_ID").context("SPOTIFY_CLIENT_ID not set, see .env")?;
+    let spotify_redirect_uri =
+        dotenvy::var("SPOTIFY_REDIRECT_URI").context("SPOTIFY_REDIRECT_URI not set, see .env")?;
 
     let creds = Credentials::new_pkce(&spotify_client_id);
     let oauth = OAuth {

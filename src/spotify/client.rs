@@ -6,32 +6,32 @@ use rspotify_model::{Id, Page, SavedTrack, SimplifiedAlbum, SimplifiedArtist};
 
 #[derive(Debug, Clone)]
 pub struct Artist {
-    spotify_id: String,
-    name: String,
+    pub spotify_id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct Album {
-    spotify_id: String,
-    title: String,
-    album_type: String,
-    release_date: String,
-    release_date_precision: String,
-    // total_tracks: Option<u32>,
-    cover_url: Option<String>,
-    artists: Vec<Artist>, // album_artist table
+    pub spotify_id: String,
+    pub title: String,
+    pub album_type: String,
+    pub release_date: String,
+    pub release_date_precision: String,
+    //pub total_tracks: Option<u32>,
+    pub cover_url: Option<String>,
+    pub artists: Vec<Artist>, // album_artist table
 } // wft am i doing...
 
 #[derive(Debug, Clone)]
 pub struct Track {
-    spotify_id: String,
-    title: String,
-    duration_ms: i64,
-    explicit: bool,
-    isrc: Option<String>,
-    added_at: String,
-    album: Album,         // albums table
-    artists: Vec<Artist>, // track_artist table
+    pub spotify_id: String,
+    pub title: String,
+    pub duration_ms: i64,
+    pub explicit: bool,
+    pub isrc: Option<String>,
+    pub added_at: String,
+    pub album: Album,         // albums table
+    pub artists: Vec<Artist>, // track_artist table
 }
 
 impl TryFrom<SimplifiedArtist> for Artist {
@@ -140,7 +140,7 @@ pub async fn fetch_liked_songs(client: &AuthCodePkceSpotify) -> anyhow::Result<V
 
         // Break if next track does not exist
         if page.next == None {
-            break
+            break;
         }
 
         // I mean, while, you have to change step :3
