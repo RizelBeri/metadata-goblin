@@ -126,3 +126,47 @@ pub async fn upsert_track(
     // Do somethig about this abomination of error
     Ok(track_id.expect("Track wast created"))
 }
+
+// -----------------
+// LINKING FUNCTIONS
+// -----------------
+
+// Adding connetion with track_artists table
+pub async fn add_track_artist(
+    conn: &mut SqliteConnection,
+    track_id: i64,
+    artist_id: i64,
+    position: i64,
+) -> anyhow::Result<()> {
+    sqlx::query!(
+        r#"insert into track_artists (track_id, artist_id, position)
+        values (?, ?, ?)
+        on conflict(track_id, artist_id) do update set position=excluded.position"#,
+        track_id,
+        artist_id,
+        position
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+// Adding connetion with album_artists table
+pub async fn add_album_artist(
+    conn: &mut SqliteConnection,
+    album_id: i64,
+    artist_id: i64,
+    position: i64,
+) -> anyhow::Result<()> {
+    sqlx::query!(
+        r#"insert into album_artists (album_id, artist_id, position)
+        values (?, ?, ?)
+        on conflict(album_id, artist_id) do update set position=excluded.position"#,
+        album_id,
+        artist_id,
+        position
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
