@@ -2,7 +2,6 @@ use crate::spotify::client::{Album, Artist, Track};
 use anyhow::{Context, Ok};
 use sqlx::{SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
 use std::str::FromStr;
-use tokio::fs::create_dir_all;
 
 ///
 /// Tries to connect to database.
@@ -110,7 +109,7 @@ pub async fn upsert_track(
             added_at=excluded.added_at,
             active=1,
             updated_at=CURRENT_TIMESTAMP
-        returning id"#,
+        returning id as "id!""#,
         track.spotify_id,
         album_id,
         track.title,
@@ -124,7 +123,7 @@ pub async fn upsert_track(
 
     // TODO:
     // Do somethig about this abomination of error
-    Ok(track_id.expect("Track wast created"))
+    Ok(track_id)
 }
 
 // -----------------
@@ -168,5 +167,18 @@ pub async fn add_album_artist(
     )
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+// -----------------
+// HELPERS
+// -----------------
+
+pub async fn deactivate_all_tracks(_conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    sqlx::query!(
+        r#"UPDATE tracks
+        set active = 0
+        where active = 1"#
+    ).execute(_conn).await?;
     Ok(())
 }

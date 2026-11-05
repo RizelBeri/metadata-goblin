@@ -1,13 +1,16 @@
+use crate::spotify::import::import_spotify_to_database;
+
 mod db;
 mod spotify;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // let spotify = spotify::auth::connect().await?;
-    // let tracks = spotify::client::fetch_liked_songs(&spotify).await?;
-    
+    // Connecting to spotify
+    let spotify = spotify::auth::connect().await?;
+
     let pool = db::connect().await?;
-    let connection = pool.acquire().await?;
+
+    import_spotify_to_database(&pool, &spotify).await?;
     
     //
     // let what = upsert_artist(&pool, &artist).await?;

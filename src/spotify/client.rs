@@ -124,6 +124,10 @@ impl TryFrom<SavedTrack> for Track {
     }
 }
 
+// -----------------------
+// FUNCTION TO WORK IN APP
+// -----------------------
+
 pub async fn fetch_liked_songs(client: &AuthCodePkceSpotify) -> anyhow::Result<Vec<Track>> {
     let mut track_list: Vec<Track> = Vec::new();
     let mut offset: u32 = 0;
@@ -150,9 +154,9 @@ pub async fn fetch_liked_songs(client: &AuthCodePkceSpotify) -> anyhow::Result<V
     Ok(track_list)
 }
 
-//
+// ----------------
 // HELPER FUNCTIONS
-//
+// ----------------
 
 // TODO
 // Future cashing. Aka evolution for fetch_page.

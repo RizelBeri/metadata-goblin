@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into track_artists (track_id, artist_id, position)\n        values (?, ?, ?)\n        on conflict(track_id, artist_id) do update set position=excluded.position",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5962970f339c798a87da3e492ea513c041bfa4a3fd781a660e05eacc189973e4"
+}
