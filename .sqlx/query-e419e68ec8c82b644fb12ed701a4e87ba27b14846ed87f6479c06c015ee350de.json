@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tracks\n        set active = 0\n        where active = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "e419e68ec8c82b644fb12ed701a4e87ba27b14846ed87f6479c06c015ee350de"
+}

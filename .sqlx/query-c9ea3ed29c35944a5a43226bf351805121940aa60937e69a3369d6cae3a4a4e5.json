@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into\n        albums (spotify_id, title, album_type, release_date, release_date_precision, cover_url )\n        values\n          (?, ?, ?, ?, ?, ?)\n        On conflict (spotify_id) do UPDATE set\n            title = excluded.title,\n            album_type = excluded.album_type,\n            release_date = excluded.release_date,\n            release_date_precision = excluded.release_date_precision,\n            cover_url = excluded.cover_url\n        returning id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c9ea3ed29c35944a5a43226bf351805121940aa60937e69a3369d6cae3a4a4e5"
+}

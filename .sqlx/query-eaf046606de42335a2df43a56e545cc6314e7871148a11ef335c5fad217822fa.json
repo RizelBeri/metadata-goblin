@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into\n        artists (spotify_id, name)\n        values (?, ?)\n        On conflict(spotify_id) do UPDATE set\n            name=excluded.name\n        returning id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "eaf046606de42335a2df43a56e545cc6314e7871148a11ef335c5fad217822fa"
+}
