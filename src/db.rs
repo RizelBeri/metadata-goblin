@@ -9,12 +9,9 @@ use std::str::FromStr;
 ///
 /// Returns SQLitePool structure.
 pub async fn connect() -> anyhow::Result<SqlitePool> {
-    dotenvy::dotenv().ok();
-
+    
     let database_url =
         dotenvy::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:data/goblin.db".to_string());
-
-    dbg!(&database_url);
 
     // Which option will database have
     //
@@ -174,11 +171,11 @@ pub async fn add_album_artist(
 // HELPERS
 // -----------------
 
-pub async fn deactivate_all_tracks(_conn: &mut SqliteConnection) -> anyhow::Result<()> {
+pub async fn deactivate_all_tracks(conn: &mut SqliteConnection) -> anyhow::Result<()> {
     sqlx::query!(
         r#"UPDATE tracks
         set active = 0
         where active = 1"#
-    ).execute(_conn).await?;
+    ).execute(conn).await?;
     Ok(())
 }

@@ -5,6 +5,8 @@ mod spotify;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    
     // Connecting to spotify
     let spotify = spotify::auth::connect().await?;
 
