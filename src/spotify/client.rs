@@ -129,6 +129,9 @@ impl TryFrom<SavedTrack> for Track {
 // -----------------------
 
 pub async fn fetch_liked_songs(client: &AuthCodePkceSpotify) -> anyhow::Result<Vec<Track>> {
+    // TODO:
+    // NORMAL ERROR HANDLING
+
     let mut track_list: Vec<Track> = Vec::new();
     let mut offset: u32 = 0;
 

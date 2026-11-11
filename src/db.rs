@@ -1,6 +1,6 @@
 use crate::spotify::client::{Album, Artist, Track};
 use anyhow::{Context, Ok};
-use sqlx::{SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
+use sqlx::{sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool};
 use std::str::FromStr;
 
 ///
@@ -9,7 +9,6 @@ use std::str::FromStr;
 ///
 /// Returns SQLitePool structure.
 pub async fn connect() -> anyhow::Result<SqlitePool> {
-    
     let database_url =
         dotenvy::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:data/goblin.db".to_string());
 
@@ -22,7 +21,9 @@ pub async fn connect() -> anyhow::Result<SqlitePool> {
         std::fs::create_dir_all(folder).context("Failed to create database folder")?;
     }
 
-    let pool = SqlitePool::connect_with(options).await?;
+    let pool = SqlitePool::connect_with(options)
+        .await
+        .context("Failed to connect to database")?;
 
     sqlx::migrate!()
         .run(&pool)
@@ -119,7 +120,7 @@ pub async fn upsert_track(
     .await?;
 
     // TODO:
-    // Do somethig about this abomination of error
+    // Do something about this abomination of error
     Ok(track_id)
 }
 
@@ -127,7 +128,7 @@ pub async fn upsert_track(
 // LINKING FUNCTIONS
 // -----------------
 
-// Adding connetion with track_artists table
+// Adding connection with track_artists table
 pub async fn add_track_artist(
     conn: &mut SqliteConnection,
     track_id: i64,
@@ -147,7 +148,7 @@ pub async fn add_track_artist(
     Ok(())
 }
 
-// Adding connetion with album_artists table
+// Adding connection with album_artists table
 pub async fn add_album_artist(
     conn: &mut SqliteConnection,
     album_id: i64,
@@ -176,6 +177,58 @@ pub async fn deactivate_all_tracks(conn: &mut SqliteConnection) -> anyhow::Resul
         r#"UPDATE tracks
         set active = 0
         where active = 1"#
-    ).execute(conn).await?;
+    )
+    .execute(conn)
+    .await?;
     Ok(())
+}
+
+// -----------------
+// ENRICHMENT QUERIES
+// -----------------
+
+/// Structure different from spotify::Track
+///
+/// Used for enrichment
+#[derive(Debug, sqlx::FromRow)]
+pub struct EnrichmentTrack {
+    pub track_title: String,
+    pub album_title: String,
+    pub artist: String,
+}
+
+pub async fn get_tracks_for_enrichment(
+    pool: &SqlitePool,
+) -> Result<Vec<EnrichmentTrack>, sqlx::Error> {
+    sqlx::query_as::<_, EnrichmentTrack>(
+        "SELECT
+        t.title AS track_title,
+        al.title AS album_title,
+        ar.name AS artist
+        FROM tracks t
+        JOIN albums al ON t.album_id = al.id
+        JOIN track_artists ta ON t.id = ta.track_id
+        JOIN artists ar ON ta.artist_id = ar.id
+        WHERE ta.position = 0",
+    )
+    .fetch_all(pool)
+    .await
+
+    // TODO:
+    // The query returns no track_id. You will need it for track_tags and enrichment_status.
+    // It also has no filter, so it returns all tracks, not the ones that need work.
+    // For the probe you want ORDER BY RANDOM() LIMIT 40.
+    // For the real run you want the pending/retry filter against enrichment_status.
+}
+
+pub async fn find_key(pool: &SqlitePool, source: &str, key: &str) -> Result<Option<String>, Error> {
+    sqlx::query_scalar!(
+        r#"SELECT data
+        FROM raw_metadata
+        WHERE source = ? AND cache_key = ?"#,
+        source,
+        key
+    )
+    .fetch_optional(pool)
+    .await
 }

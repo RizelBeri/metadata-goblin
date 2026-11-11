@@ -30,21 +30,8 @@ pub async fn import_spotify_to_database(
             add_album_artist(&mut tx, album_id, artist_id, i as i64).await?;
         }
     }
-    // 1 generaly, recieve track, take album and artist from there.
-    //
-    // iterate by each track -
-    //
-    //      put artist and album in tables
-    //
-    //      put  traks
-    //
-    //      Link all staff
-    //
-    //      repeat
-    //
+
     // Do error handling(comletely optional)
-    //
-    // Happy end <3
 
     tx.commit().await?;
 
