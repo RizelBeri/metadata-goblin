@@ -15,8 +15,7 @@ async fn main() -> anyhow::Result<()> {
     let pool = db::connect().await?;
     //
     // import_spotify_to_database(&pool, &spotify).await?;
-    //
-    // lastfm::get_tags().await?;
-
+    
+    lastfm::lastfm_main_loop().await?;
     Ok(())
 }

@@ -2,6 +2,7 @@ use crate::spotify::client::{Album, Artist, Track};
 use anyhow::{Context, Ok};
 use sqlx::{sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool};
 use std::str::FromStr;
+use crate::lastfm::{normalize_tag, Level};
 
 ///
 /// Tries to connect to database.
@@ -195,6 +196,8 @@ pub struct EnrichmentTrack {
     pub track_title: String,
     pub album_title: String,
     pub artist: String,
+    pub track_id: i64,
+    pub isrc: Option<String>
 }
 
 pub async fn get_tracks_for_enrichment(
@@ -202,6 +205,8 @@ pub async fn get_tracks_for_enrichment(
 ) -> Result<Vec<EnrichmentTrack>, sqlx::Error> {
     sqlx::query_as::<_, EnrichmentTrack>(
         "SELECT
+        t.id AS track_id,
+        t.isrc AS isrc,
         t.title AS track_title,
         al.title AS album_title,
         ar.name AS artist
@@ -209,15 +214,14 @@ pub async fn get_tracks_for_enrichment(
         JOIN albums al ON t.album_id = al.id
         JOIN track_artists ta ON t.id = ta.track_id
         JOIN artists ar ON ta.artist_id = ar.id
-        WHERE ta.position = 0",
+        WHERE ta.position = 0", // temporary
     )
     .fetch_all(pool)
     .await
 
     // TODO:
     // The query returns no track_id. You will need it for track_tags and enrichment_status.
-    // It also has no filter, so it returns all tracks, not the ones that need work.
-    // For the probe you want ORDER BY RANDOM() LIMIT 40.
+
     // For the real run you want the pending/retry filter against enrichment_status.
 }
 
@@ -231,4 +235,59 @@ pub async fn find_key(pool: &SqlitePool, source: &str, key: &str) -> Result<Opti
     )
     .fetch_optional(pool)
     .await
+}
+
+
+// adding key and raw JSON to raw_metadata table if there are no data for tihis track
+pub async fn save_key(pool: &SqlitePool, source: &str, key: &str, fetched_at: &str, data: &str) -> anyhow::Result<()> {
+    sqlx::query!(
+        r#"INSERT INTO raw_metadata (source, cache_key, fetched_at,data)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(source, cache_key) DO UPDATE SET
+            data = excluded.data"#,
+        source,
+        key,
+        fetched_at,
+        data
+    )
+        .execute(pool)
+        .await?;
+
+    Ok(())
+}
+
+pub async fn save_tag(pool: &SqlitePool, track_id: i64, level: Level, tags: &[(String, u64)]) -> anyhow::Result<()> {
+
+    for (name, count) in tags {
+        let normalized =  normalize_tag(name);
+        // Statement 1
+        sqlx::query(
+            r#"INSERT INTO tags (name, normalized_name) VALUES (?, ?)
+            ON CONFLICT(normalized_name) DO NOTHING"#)
+            .bind(name).bind(&normalized).execute(pool).await?;
+
+        // Statement 2
+        let tag_id = sqlx::query_scalar::<_, i64>("SELECT id FROM tags WHERE normalized_name = ?")
+            .bind(&normalized).fetch_one(pool).await?;
+
+        let score: f64 = *count as f64 / 100.0 * factor_for(level);
+
+        // Statement 3
+        sqlx::query("INSERT INTO track_tags (track_id, tag_id, source, source_level, score)
+                            VALUES (?, ?, ?, ?, ?)
+                            ON CONFLICT(track_id, tag_id, source, source_level)
+                            DO UPDATE SET score = excluded.score")
+            .bind(track_id).bind(tag_id).bind("lastfm").bind(level.value()).bind(score).execute(pool).await?;
+    }
+
+    Ok(())
+}
+
+fn factor_for(level: Level) -> f64 {
+    match level {
+        Level::Track => 1.0,
+        Level::Album => 0.6,
+        Level::Artist => 0.2,
+        Level::Nothing => 0.0
+    }
 }
