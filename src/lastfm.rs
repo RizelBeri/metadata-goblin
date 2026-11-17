@@ -1,13 +1,18 @@
 use crate::db;
 use crate::db::{EnrichmentStatus, EnrichmentTrack};
-use anyhow::{Context};
+use anyhow::Context;
 use chrono::Utc;
+use indicatif::ProgressBar;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
-use indicatif::ProgressBar;
 use std::time::Duration;
+
+const ERROR_LIMIT: i32 = 5;
+const JUNK: &[&str] = &["seen live", "favorites", "favourite", "albums i own"];
+const SOURCE: &str = "lastfm";
+
 #[derive(Deserialize, Debug)]
 struct LastFmErrorResponse {
     error: u32,
@@ -21,8 +26,6 @@ impl std::fmt::Display for LastFmErrorResponse {
 }
 
 impl std::error::Error for LastFmErrorResponse {}
-const ERROR_LIMIT: i32 = 5;
-const JUNK: &[&str] = &["seen live", "favorites", "favourite", "albums i own"];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Level {
@@ -43,53 +46,36 @@ impl Level {
     }
 }
 
-pub async fn enrich_track(
+async fn enrich_track(
     pool: &SqlitePool,
     client: &Client,
+    api_key: &str,
     track: &EnrichmentTrack,
 ) -> anyhow::Result<(Level, Vec<(String, u64)>)> {
-    let body = get_metadata(
-        pool,
-        client,
-        "lastfm",
-        "track",
-        &track.artist,
-        &track.track_title,
-    )
-    .await?;
-    let tags = parse(&body)?;
-    let useful: Vec<_> = tags.into_iter().filter(|(n, c)| is_useful(n, *c)).collect();
-    if !useful.is_empty() {
-        return Ok((Level::Track, useful));
+    let attempts = [
+        (Level::Track, track.track_title.as_str()),
+        (Level::Album, track.album_title.as_str()),
+        (Level::Artist, ""),
+    ];
+
+    for (level, title_or_album) in attempts {
+        if let Some(useful) =
+            try_level(pool, client, api_key, level, &track.artist, title_or_album).await?
+        {
+            return Ok((level, useful));
+        }
     }
 
-    let body = get_metadata(
-        pool,
-        client,
-        "lastfm",
-        "album",
-        &track.artist,
-        &track.album_title,
-    )
-    .await?;
-    let tags = parse(&body)?;
-    let useful: Vec<_> = tags.into_iter().filter(|(n, c)| is_useful(n, *c)).collect();
-    if !useful.is_empty() {
-        return Ok((Level::Album, useful));
-    }
-
-    let body = get_metadata(pool, client, "lastfm", "artist", &track.artist, "").await?;
-    let tags = parse(&body)?;
-    let useful: Vec<_> = tags.into_iter().filter(|(n, c)| is_useful(n, *c)).collect();
-    if !useful.is_empty() {
-        Ok((Level::Artist, useful))
-    } else {
-        Ok((Level::Nothing, useful))
-    }
+    Ok((Level::Nothing, Vec::new()))
 }
 // ================================
 // MAIN LOOP
 pub async fn lastfm_main_loop() -> anyhow::Result<()> {
+    let api_key = dotenvy::var("LASTFM_API_KEY").unwrap_or_default();
+    if api_key.trim().is_empty() {
+        anyhow::bail!("LASTFM_API_KEY is missing or empty, check .env");
+    }
+
     let pool = db::connect().await?;
 
     // Building client
@@ -99,7 +85,7 @@ pub async fn lastfm_main_loop() -> anyhow::Result<()> {
         .build()
         .context("Failed to build request client")?;
 
-    let tracks_for_enrichment = db::get_tracks_for_enrichment(&pool).await?;
+    let tracks_for_enrichment = db::get_tracks_for_enrichment(&pool, SOURCE).await?;
 
     let pb = ProgressBar::new(tracks_for_enrichment.len() as u64);
 
@@ -107,43 +93,45 @@ pub async fn lastfm_main_loop() -> anyhow::Result<()> {
     let mut error_counter = 0; // resets on every success
     for track in &tracks_for_enrichment {
         pb.inc(1);
-        let (level, tags) = match enrich_track(&pool, &client, track).await {
-            Ok(x) => { error_counter = 0; x },
+
+        let (level, tags) = match enrich_track(&pool, &client, &api_key, track).await {
+            Ok(x) => {
+                error_counter = 0;
+                x
+            }
             Err(e) => {
-                if let Some(err) = e.downcast_ref::<LastFmErrorResponse>() {
-                    if err.error == 10 {
-                        println!("Invalid API key! \n Check .env file!");
-                        return Err(e)
-                    }
-                    if err.error == 26 {
-                        println!("Suspended API key! \n Access for your account has been suspended, please contact Last.fm");
-                        return Err(e)
-                    }
-                    if err.error == 29 {
-                        println!(" Rate limit exceeded! \n increase sleep time between requests");
-                        return Err(e)
-                    }
+                if let Some(msg) = fatal_message(&e) {
+                    pb.println(msg);
+                    return Err(e);
                 }
 
                 error_counter += 1;
-                pb.println(format!("ERROR {} - {}: {e:#}", track.artist, track.track_title));
+                pb.println(format!(
+                    "ERROR {} - {}: {e:#}",
+                    track.artist, track.track_title
+                ));
                 // println!("ERROR {} - {}: {e:#}", track.artist, track.track_title);
-                if error_counter >= ERROR_LIMIT {
-                    pb.println(format!("Stopping after {} consecutive errors.", ERROR_LIMIT));
-                    break
-                }
-
                 db::set_enrichment_status(
                     &pool,
                     track.track_id,
-                    "lastfm",
+                    SOURCE,
                     EnrichmentStatus::Retry,
                     Some(&e.to_string()),
                 )
                 .await?;
+                if error_counter >= ERROR_LIMIT {
+                    pb.println(format!(
+                        "Stopping after {} consecutive errors.",
+                        ERROR_LIMIT
+                    ));
+
+                    break;
+                }
+
                 continue;
             }
         };
+
         match level {
             Level::Track => track_counter += 1,
             Level::Album => album_counter += 1,
@@ -152,16 +140,16 @@ pub async fn lastfm_main_loop() -> anyhow::Result<()> {
                 none_counter += 1;
                 // println!("{:?} - {:?}", track.artist, track.track_title)
                 pb.println(format!("{:?} - {:?}", track.artist, track.track_title));
-
             }
         }
 
         if !tags.is_empty() {
-            db::save_tag(&pool, track.track_id, level, &tags).await?;
+            let prep_tags = prepare_tags(&tags, level);
+            db::save_tag(&pool, track.track_id, level.value(), SOURCE, &prep_tags).await?;
             db::set_enrichment_status(
                 &pool,
                 track.track_id,
-                "lastfm",
+                SOURCE,
                 EnrichmentStatus::Complete,
                 None,
             )
@@ -170,7 +158,7 @@ pub async fn lastfm_main_loop() -> anyhow::Result<()> {
             db::set_enrichment_status(
                 &pool,
                 track.track_id,
-                "lastfm",
+                SOURCE,
                 EnrichmentStatus::NotFound,
                 None,
             )
@@ -189,17 +177,16 @@ pub async fn lastfm_main_loop() -> anyhow::Result<()> {
 // ================================
 // API CALLS
 async fn fetch_lastfm(
+    api_key: &str,
     kind: &str,
     client: &Client,
     artist: &str,
     title_or_album: &str,
 ) -> anyhow::Result<String> {
-    let api_key = dotenvy::var("LASTFM_API_KEY").expect("Missing LASTFM_API_KEY");
-
     let params = match kind {
         "album" => vec![
             ("method", "album.getTopTags"),
-            ("api_key", &api_key),
+            ("api_key", api_key),
             ("artist", artist),
             ("album", title_or_album),
             ("autocorrect", "1"),
@@ -207,14 +194,14 @@ async fn fetch_lastfm(
         ],
         "artist" => vec![
             ("method", "artist.getTopTags"),
-            ("api_key", &api_key),
+            ("api_key", api_key),
             ("artist", artist),
             ("autocorrect", "1"),
             ("format", "json"),
         ],
         _ => vec![
             ("method", "track.getTopTags"),
-            ("api_key", &api_key),
+            ("api_key", api_key),
             ("artist", artist),
             ("track", title_or_album),
             ("autocorrect", "1"),
@@ -236,7 +223,11 @@ async fn fetch_lastfm(
         .map_err(|e| e.without_url())
         .context("lastfm request failed or timed out")?;
 
-    let raw_json = res.text().await.map_err(|e| e.without_url()).context("Failed to read response text")?;
+    let raw_json = res
+        .text()
+        .await
+        .map_err(|e| e.without_url())
+        .context("Failed to read response text")?;
 
     // Fail if not json
     serde_json::from_str::<serde_json::Value>(&raw_json).context("response was not JSON")?;
@@ -253,13 +244,14 @@ async fn fetch_lastfm(
 async fn fetch_from_network(
     source: &str,
     client: &Client,
+    api_key: &str,
     kind: &str,
     artist: &str,
     title_or_album: &str,
 ) -> anyhow::Result<String> {
     match source {
-        "lastfm" => {
-            let body = fetch_lastfm(kind, client, artist, title_or_album).await?;
+        SOURCE => {
+            let body = fetch_lastfm(api_key, kind, client, artist, title_or_album).await?;
             Ok(body)
         }
         _ => anyhow::bail!("unknown source: {source}"),
@@ -281,6 +273,7 @@ fn make_key(kind: &str, artist: &str, title_or_album: &str) -> String {
 async fn get_metadata(
     pool: &SqlitePool,
     client: &Client,
+    api_key: &str,
     source: &str,
     kind: &str,
     artist: &str,
@@ -292,7 +285,7 @@ async fn get_metadata(
         return Ok(data);
     }
 
-    let data = fetch_from_network(source, client, kind, artist, title_or_album).await?;
+    let data = fetch_from_network(source, client, api_key, kind, artist, title_or_album).await?;
     db::save_key(pool, source, &key, &Utc::now().to_rfc3339(), &data).await?;
 
     tokio::time::sleep(Duration::from_millis(300)).await; // Sleep for request limit here for 0.3 sec
@@ -341,4 +334,71 @@ fn parse(body: &str) -> anyhow::Result<Vec<(String, u64)>> {
 
 fn is_useful(name: &str, count: u64) -> bool {
     count >= 10 && !JUNK.contains(&name.to_lowercase().trim())
+}
+
+async fn try_level(
+    pool: &SqlitePool,
+    client: &Client,
+    api_key: &str,
+    level: Level,
+    artist: &str,
+    title_or_album: &str,
+) -> anyhow::Result<Option<Vec<(String, u64)>>> {
+    let body = get_metadata(
+        pool,
+        client,
+        api_key,
+        SOURCE,
+        level.value(),
+        artist,
+        title_or_album,
+    )
+    .await?;
+    let tags = parse(&body)?;
+    let useful: Vec<_> = tags.into_iter().filter(|(n, c)| is_useful(n, *c)).collect();
+
+    if useful.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(useful))
+    }
+}
+
+/// Returns tuple of original tag name, normalized, and score
+fn prepare_tags(tags: &[(String, u64)], level: Level) -> Vec<(String, String, f64)> {
+    let mut result: Vec<(String, String, f64)> = Vec::new();
+    for (name, count) in tags {
+        let normalized = normalize_tag(name);
+        let score: f64 = *count as f64 / 100.0 * factor_for(level);
+        result.push((name.clone(), normalized, score));
+    }
+
+    result
+}
+
+fn factor_for(level: Level) -> f64 {
+    match level {
+        Level::Track => 1.0,
+        Level::Album => 0.6,
+        Level::Artist => 0.2,
+        Level::Nothing => 0.0,
+    }
+}
+
+fn fatal_message(e: &anyhow::Error) -> Option<&'static str> {
+    if let Some(err) = e.downcast_ref::<LastFmErrorResponse>() {
+        if err.error == 10 {
+            return Some("Invalid API key! \nCheck .env file!");
+        }
+        if err.error == 26 {
+            return Some(
+                "Suspended API key! \n Access for your account has been suspended, please contact Last.fm",
+            );
+        }
+        if err.error == 29 {
+            return Some(" Rate limit exceeded! \n increase sleep time between requests");
+        }
+    }
+
+    None
 }
