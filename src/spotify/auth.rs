@@ -15,7 +15,12 @@ pub async fn connect() -> Result<AuthCodePkceSpotify> {
     let creds = Credentials::new_pkce(&spotify_client_id);
     let oauth = OAuth {
         redirect_uri: spotify_redirect_uri,
-        scopes: scopes!("user-library-read", "playlist-read-private", "playlist-read-collaborative", "playlist-modify-private"),
+        scopes: scopes!(
+            "user-library-read",
+            "playlist-read-private",
+            "playlist-read-collaborative",
+            "playlist-modify-private"
+        ),
         ..Default::default()
     };
     let config = Config {
