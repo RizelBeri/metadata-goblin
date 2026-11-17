@@ -129,6 +129,9 @@ impl TryFrom<SavedTrack> for Track {
 // -----------------------
 
 pub async fn fetch_liked_songs(client: &AuthCodePkceSpotify) -> anyhow::Result<Vec<Track>> {
+    // TODO:
+    // NORMAL ERROR HANDLING
+
     let mut track_list: Vec<Track> = Vec::new();
     let mut offset: u32 = 0;
 
@@ -143,7 +146,7 @@ pub async fn fetch_liked_songs(client: &AuthCodePkceSpotify) -> anyhow::Result<V
         }
 
         // Break if next track does not exist
-        if page.next == None {
+        if page.next.is_none() {
             break;
         }
 
@@ -166,8 +169,8 @@ pub async fn fetch_liked_songs(client: &AuthCodePkceSpotify) -> anyhow::Result<V
 // }
 
 async fn fetch_page(client: &AuthCodePkceSpotify, offset: u32) -> anyhow::Result<Page<SavedTrack>> {
-    Ok(client
+    client
         .current_user_saved_tracks_manual(None, Some(50), Some(offset))
         .await
-        .with_context(|| format!("fetching liked song in offset {offset}"))?)
+        .with_context(|| format!("fetching liked song in offset {offset}"))
 }

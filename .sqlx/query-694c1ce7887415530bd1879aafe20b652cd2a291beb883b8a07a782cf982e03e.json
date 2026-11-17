@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO raw_metadata (source, cache_key, fetched_at,data)\n        VALUES (?, ?, ?, ?)\n        ON CONFLICT(source, cache_key) DO UPDATE SET\n            data = excluded.data,\n            fetched_at = excluded.fetched_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "694c1ce7887415530bd1879aafe20b652cd2a291beb883b8a07a782cf982e03e"
+}

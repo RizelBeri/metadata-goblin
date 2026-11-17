@@ -1,7 +1,9 @@
 use crate::spotify::client::{Album, Artist, Track};
-use anyhow::{Context, Ok};
-use sqlx::{SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
+use anyhow::Context;
+use sqlx::{Error, SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
 use std::str::FromStr;
+
+const MAX_ATTEMPT: i64 = 3;
 
 ///
 /// Tries to connect to database.
@@ -9,7 +11,6 @@ use std::str::FromStr;
 ///
 /// Returns SQLitePool structure.
 pub async fn connect() -> anyhow::Result<SqlitePool> {
-    
     let database_url =
         dotenvy::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:data/goblin.db".to_string());
 
@@ -22,7 +23,9 @@ pub async fn connect() -> anyhow::Result<SqlitePool> {
         std::fs::create_dir_all(folder).context("Failed to create database folder")?;
     }
 
-    let pool = SqlitePool::connect_with(options).await?;
+    let pool = SqlitePool::connect_with(options)
+        .await
+        .context("Failed to connect to database")?;
 
     sqlx::migrate!()
         .run(&pool)
@@ -118,8 +121,6 @@ pub async fn upsert_track(
     .fetch_one(conn)
     .await?;
 
-    // TODO:
-    // Do somethig about this abomination of error
     Ok(track_id)
 }
 
@@ -127,7 +128,7 @@ pub async fn upsert_track(
 // LINKING FUNCTIONS
 // -----------------
 
-// Adding connetion with track_artists table
+// Adding connection with track_artists table
 pub async fn add_track_artist(
     conn: &mut SqliteConnection,
     track_id: i64,
@@ -147,7 +148,7 @@ pub async fn add_track_artist(
     Ok(())
 }
 
-// Adding connetion with album_artists table
+// Adding connection with album_artists table
 pub async fn add_album_artist(
     conn: &mut SqliteConnection,
     album_id: i64,
@@ -176,6 +177,176 @@ pub async fn deactivate_all_tracks(conn: &mut SqliteConnection) -> anyhow::Resul
         r#"UPDATE tracks
         set active = 0
         where active = 1"#
-    ).execute(conn).await?;
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+// -----------------
+// ENRICHMENT QUERIES
+// -----------------
+
+/// Structure different from spotify::Track
+///
+/// Used for enrichment
+#[derive(Debug, sqlx::FromRow)]
+pub struct EnrichmentTrack {
+    pub track_title: String,
+    pub album_title: String,
+    pub artist: String,
+    pub track_id: i64,
+    #[allow(dead_code)]
+    pub isrc: Option<String>,
+}
+
+pub async fn get_tracks_for_enrichment(
+    pool: &SqlitePool,
+    source: &str,
+) -> Result<Vec<EnrichmentTrack>, Error> {
+    sqlx::query_as::<_, EnrichmentTrack>(
+        r#"SELECT
+        t.id AS track_id,
+        t.isrc AS isrc,
+        t.title AS track_title,
+        al.title AS album_title,
+        ar.name AS artist
+        FROM tracks t
+        JOIN albums al ON t.album_id = al.id
+        JOIN track_artists ta ON t.id = ta.track_id
+        JOIN artists ar ON ta.artist_id = ar.id
+        LEFT JOIN enrichment_status es ON es.track_id = t.id AND es.source = ?
+        WHERE ta.position = 0
+            AND (es.track_id IS NULL OR es.status = 'retry')
+        AND t.active = 1"#,
+    )
+    .bind(source)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn find_key(pool: &SqlitePool, source: &str, key: &str) -> Result<Option<String>, Error> {
+    sqlx::query_scalar!(
+        r#"SELECT data
+        FROM raw_metadata
+        WHERE source = ? AND cache_key = ?"#,
+        source,
+        key
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+// adding key and raw JSON to raw_metadata table if there are no data for tihis track
+pub async fn save_key(
+    pool: &SqlitePool,
+    source: &str,
+    key: &str,
+    fetched_at: &str,
+    data: &str,
+) -> anyhow::Result<()> {
+    sqlx::query!(
+        r#"INSERT INTO raw_metadata (source, cache_key, fetched_at,data)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(source, cache_key) DO UPDATE SET
+            data = excluded.data,
+            fetched_at = excluded.fetched_at"#,
+        source,
+        key,
+        fetched_at,
+        data
+    )
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+pub async fn save_tag(
+    pool: &SqlitePool,
+    track_id: i64,
+    level: &str,
+    source: &str,
+    tags: &[(String, String, f64)],
+) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+
+    for (name, normalized, score) in tags {
+        // Statement 1
+        sqlx::query(
+            r#"INSERT INTO tags (name, normalized_name) VALUES (?, ?)
+            ON CONFLICT(normalized_name) DO NOTHING"#,
+        )
+        .bind(name)
+        .bind(normalized)
+        .execute(&mut *tx)
+        .await?;
+
+        // Statement 2
+        let tag_id = sqlx::query_scalar::<_, i64>("SELECT id FROM tags WHERE normalized_name = ?")
+            .bind(normalized)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        // Statement 3
+        sqlx::query(
+            "INSERT INTO track_tags (track_id, tag_id, source, source_level, score)
+                            VALUES (?, ?, ?, ?, ?)
+                            ON CONFLICT(track_id, tag_id, source, source_level)
+                            DO UPDATE SET score = excluded.score",
+        )
+        .bind(track_id)
+        .bind(tag_id)
+        .bind(source)
+        .bind(level)
+        .bind(score)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    Ok(())
+}
+
+pub enum EnrichmentStatus {
+    Complete,
+    NotFound,
+    Retry,
+}
+
+impl EnrichmentStatus {
+    fn status(self) -> &'static str {
+        match self {
+            EnrichmentStatus::Complete => "complete",
+            EnrichmentStatus::NotFound => "not_found",
+            EnrichmentStatus::Retry => "retry",
+        }
+    }
+}
+// sets enrichment status
+// Note: 'failed' is never sent from Rust. The CASE below promotes
+// 'retry' to 'failed' once attempts reach MAX_ATTEMPT.
+pub async fn set_enrichment_status(
+    pool: &SqlitePool,
+    track_id: i64,
+    source: &str,
+    status: EnrichmentStatus,
+    error_message: Option<&str>,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO enrichment_status (track_id, source, status, attempts ,error_message, last_attempt_at)
+        VALUES (?, ?, ?, 1, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(track_id, source)
+        DO UPDATE SET
+            attempts = attempts + 1,
+            status = CASE
+                WHEN excluded.status = 'retry' AND attempts + 1 >= ? THEN 'failed'
+                ELSE excluded.status
+            END,
+            error_message = excluded.error_message,
+            last_attempt_at=CURRENT_TIMESTAMP")
+        .bind(track_id).bind(source).bind(status.status()).bind(error_message).bind(MAX_ATTEMPT)
+        .execute(pool).await?;
+
     Ok(())
 }
