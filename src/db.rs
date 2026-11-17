@@ -4,6 +4,9 @@ use sqlx::{sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool};
 use std::str::FromStr;
 use crate::lastfm::{normalize_tag, Level};
 
+const MAX_ATTEMPT: i64 = 3;
+
+
 ///
 /// Tries to connect to database.
 /// If one does not exist creates one.
@@ -197,6 +200,7 @@ pub struct EnrichmentTrack {
     pub album_title: String,
     pub artist: String,
     pub track_id: i64,
+    #[allow(dead_code)]
     pub isrc: Option<String>
 }
 
@@ -204,7 +208,7 @@ pub async fn get_tracks_for_enrichment(
     pool: &SqlitePool,
 ) -> Result<Vec<EnrichmentTrack>, sqlx::Error> {
     sqlx::query_as::<_, EnrichmentTrack>(
-        "SELECT
+        r#"SELECT
         t.id AS track_id,
         t.isrc AS isrc,
         t.title AS track_title,
@@ -214,15 +218,13 @@ pub async fn get_tracks_for_enrichment(
         JOIN albums al ON t.album_id = al.id
         JOIN track_artists ta ON t.id = ta.track_id
         JOIN artists ar ON ta.artist_id = ar.id
-        WHERE ta.position = 0", // temporary
+        LEFT JOIN enrichment_status es ON es.track_id = t.id AND es.source = 'lastfm'
+        WHERE ta.position = 0
+            AND (es.track_id IS NULL OR es.status IN 'retry')
+        AND t.active = 1"#,
     )
     .fetch_all(pool)
     .await
-
-    // TODO:
-    // The query returns no track_id. You will need it for track_tags and enrichment_status.
-
-    // For the real run you want the pending/retry filter against enrichment_status.
 }
 
 pub async fn find_key(pool: &SqlitePool, source: &str, key: &str) -> Result<Option<String>, Error> {
@@ -236,7 +238,6 @@ pub async fn find_key(pool: &SqlitePool, source: &str, key: &str) -> Result<Opti
     .fetch_optional(pool)
     .await
 }
-
 
 // adding key and raw JSON to raw_metadata table if there are no data for tihis track
 pub async fn save_key(pool: &SqlitePool, source: &str, key: &str, fetched_at: &str, data: &str) -> anyhow::Result<()> {
@@ -283,6 +284,49 @@ pub async fn save_tag(pool: &SqlitePool, track_id: i64, level: Level, tags: &[(S
     Ok(())
 }
 
+
+pub enum EnrichmentStatus {
+    Complete,
+    NotFound,
+    Retry,
+}
+
+impl EnrichmentStatus {
+    fn status(self) -> &'static str{
+        match self {
+            EnrichmentStatus::Complete => "complete",
+            EnrichmentStatus::NotFound => "not_found",
+            EnrichmentStatus::Retry =>  "retry",
+
+        }
+
+    }
+
+}
+// sets enrichment status
+// Note: 'failed' is never sent from Rust. The CASE below promotes
+// 'retry' to 'failed' once attempts reach MAX_ATTEMPT.
+pub async fn set_enrichment_status(pool: &SqlitePool, track_id: i64, source: &str ,status: EnrichmentStatus, error_message: Option<&str>) -> anyhow::Result<()>{
+    sqlx::query(
+        "INSERT INTO enrichment_status (track_id, source, status, attempts ,error_message, last_attempt_at)
+        VALUES (?, ?, ?, 1, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(track_id, source)
+        DO UPDATE SET
+            attempts = attempts + 1,
+            status = CASE
+                WHEN excluded.status = 'retry' AND attempts + 1 >= ? THEN 'failed'
+                ELSE excluded.status
+            END,
+            error_message = excluded.error_message,
+            last_attempt_at=CURRENT_TIMESTAMP")
+        .bind(track_id).bind(source).bind(status.status()).bind(error_message).bind(MAX_ATTEMPT)
+        .execute(pool).await?;
+
+    Ok(())
+}
+
+// ======================
+// HELPERS
 fn factor_for(level: Level) -> f64 {
     match level {
         Level::Track => 1.0,
