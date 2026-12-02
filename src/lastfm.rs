@@ -70,6 +70,8 @@ async fn enrich_track(
 }
 // ================================
 // MAIN LOOP
+
+/// Main loop for enriching data with last fm.
 pub async fn lastfm_main_loop() -> anyhow::Result<()> {
     let api_key = dotenvy::var("LASTFM_API_KEY").unwrap_or_default();
     if api_key.trim().is_empty() {

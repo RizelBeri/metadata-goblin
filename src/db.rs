@@ -350,3 +350,50 @@ pub async fn set_enrichment_status(
 
     Ok(())
 }
+
+
+// -----------------
+// MAIN QUERIES
+// -----------------
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct DisplayTrack {
+    pub track_id: i64,
+    pub track_title: String,
+    pub artist: Option<String>,
+    pub album_title: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub explicit: bool,
+}
+
+pub async fn get_tracks(pool: &SqlitePool) -> anyhow::Result<Vec<DisplayTrack>> {
+    Ok(sqlx::query_as::<_, DisplayTrack>(r#"SELECT
+        t.id AS track_id,
+        t.isrc AS isrc,
+        t.title AS track_title,
+        t.duration_ms AS duration_ms,
+        t.explicit AS explicit,
+        al.title AS album_title,
+        al.cover_url as cover_url,
+        GROUP_CONCAT(ar.name, ', ') AS artist
+        FROM tracks t
+        LEFT JOIN albums al ON t.album_id = al.id
+        LEFT JOIN track_artists ta ON t.id = ta.track_id
+        LEFT JOIN artists ar ON ta.artist_id = ar.id
+        WHERE t.active = 1
+        GROUP BY t.id
+    "#
+    ).fetch_all(pool).await?)
+}
+
+
+pub async fn get_tags(pool: &SqlitePool) -> anyhow::Result<Option<Vec<String>>> {
+    let tags = sqlx::query_scalar::<_, String>(r#"
+        SELECT name FROM tags ORDER BY name ASC "#)
+        .fetch_all(pool).await?;
+
+    if tags.is_empty() {
+        Ok(None)
+    }
+    else { Ok(Some(tags)) }
+}
