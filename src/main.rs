@@ -39,6 +39,7 @@ fn main() {
 fn App() -> Element {
     let pool = use_resource(|| async { db::connect().await });
 
+
     rsx! {
         document::Stylesheet { href: MAIN_CSS }
 
@@ -95,8 +96,7 @@ fn MainLayout(db: Db) -> Element {
 #[component]
 fn TrackList() -> Element {
     let db = use_context::<Db>();
-
-    let mut selected_track = use_context::<Signal<Option<DisplayTrack>>>();
+    println!("TrackList rendered!");
 
     let track_pool = use_resource(move || {
         let pool = db.0.clone();
@@ -108,20 +108,39 @@ fn TrackList() -> Element {
         None => rsx! { "counting... " },
         Some(Err(e)) => rsx! { "query error {e}" },
         Some(Ok(tracks)) => rsx! {
+            TrackSearchBar {}
+
             ul { class: "track-list",
                 for track in tracks {
-                    li {
+                    TrackListItem {
                         key: "{track.track_id}",
-                        class: if selected_track().as_ref() == Some(track) { "selected" } else { "" },
-                        onclick: {
-                            let track = track.clone();
-                            move |_| selected_track.set(Some(track.clone()))
-                        },
-                        "{track.track_title}"
+                        track: track.clone()
                     }
                 }
             }
         },
+    }
+}
+
+#[component]
+fn TrackListItem(track: DisplayTrack) -> Element {
+    let mut selected_track = use_context::<Signal<Option<DisplayTrack>>>();
+    let track_id = track.track_id;
+
+    let is_selected = use_memo(move || {
+       selected_track
+           .read()
+           .as_ref()
+           .is_some_and(|t| t.track_id == track_id)
+    });
+
+    rsx! {
+        li {
+            class: if is_selected() { "selected" } else { "" },
+            onclick: move |_| selected_track.set(Some(track.clone())),
+            span { class: "title", "{track.track_title}" },
+            span { class: "artist", "{track.artist.as_deref().unwrap_or(\"Unknown Artist\")}" }
+        }
     }
 }
 
@@ -145,7 +164,17 @@ fn TrackInfoItem(track: DisplayTrack) -> Element {
         }
 
         details {
-            p { "Some text" }
+            h2 {}
+
+            h2 { }
+            p { "Duration in ms: {track.duration_ms.unwrap_or(0)} "}
+            p { "Duration in sec: {format_duration(track.duration_ms)} "}
+            p { "Explicit: {track.explicit}"}
+
+
+            h3{ "Enrichment" }
+            p { "Status: {track.status.as_deref().unwrap_or(\"Unknown Status\")}" }
+            p { "Source: {track.source.as_deref().unwrap_or(\"Unknown Source\")}" }
         }
     }
 }
@@ -157,7 +186,7 @@ fn TagList() -> Element {
 
     let mut tags_res = use_resource(move || {
         let pool = db.0.clone();
-        async move { db::get_tags(&pool).await }
+        async move { db::get_display_tags(&pool).await }
     });
 
     match &*tags_res.read() {
@@ -204,6 +233,7 @@ fn Checkbox() -> Element {
 fn TagSearchBox(mut search_query: Signal<String>) -> Element {
     rsx! {
         div { class: "search-box",
+            position: "sticky",
             input {
                 r#type: "search",
                 placeholder: "Search tag...",
@@ -212,6 +242,18 @@ fn TagSearchBox(mut search_query: Signal<String>) -> Element {
             }
         }
 
+    }
+}
+
+#[component]
+fn TrackSearchBar() -> Element {
+    rsx! {
+        div { class: "search-box",
+            input {
+                r#type: "search",
+                placeholder: "Search track...",
+            }
+        }
     }
 }
 
@@ -243,3 +285,19 @@ fn ThemeButton() -> Element {
         }
     }
 }
+
+
+// HELPERS
+
+fn format_duration(ms: Option<u64>) -> String {
+    match ms {
+        Some(ms) => {
+            let total_secs = ms / 1_000;
+            let minutes = total_secs / 60;
+            let seconds = total_secs % 60;
+            format!("{minutes:02}:{seconds:02}")
+        }
+        None => "--:--".to_string(),
+    }
+}
+
