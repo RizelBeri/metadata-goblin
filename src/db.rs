@@ -377,11 +377,11 @@ struct TagRow {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Tag {
-    id: i64,
-    name: String,
-    score: Option<f64>,
-    source_level: String
+pub struct Tag {
+    pub tag_id: i64,
+    pub name: String,
+    pub score: Option<f64>,
+    pub source_level: String
 }
 
 // Store info for track to later display it via UI
@@ -450,10 +450,10 @@ pub async fn get_tags(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<Ha
     for row in rows {
         let cid = aliases.canonical(row.tag_id);
         let tags = map.entry(row.track_id).or_default();
-        if tags.iter().any(|t| t.id == cid) {
+        if tags.iter().any(|t| t.tag_id == cid) {
             continue;
         }
-        tags.push(Tag {id: cid, name: row.name, score: row.score, source_level: row.source_level})
+        tags.push(Tag { tag_id: cid, name: row.name, score: row.score, source_level: row.source_level})
     }
     Ok(map)
 }
@@ -475,7 +475,7 @@ fn invert_indexes(by_track: &HashMap<i64, Vec<Tag>>) -> HashMap<i64, HashSet<i64
 
     for (track_id, tags) in by_track {
         for tag in tags {
-            reversed.entry(tag.id).or_default().insert(*track_id);
+            reversed.entry(tag.tag_id).or_default().insert(*track_id);
         }
     }
     reversed
@@ -499,7 +499,7 @@ mod tests {
     use super::*;
 
     fn tag(id: i64) -> Tag {
-        Tag { id, name: format!("t{id}"), score: Some(1.0), source_level: "artist".into() }
+        Tag { tag_id: id, name: format!("t{id}"), score: Some(1.0), source_level: "artist".into() }
     }
 
     #[test]
