@@ -358,8 +358,9 @@ pub async fn set_enrichment_status(
 // MAIN QUERIES
 // -----------------
 
-struct Aliases {
-    map: HashMap<i64, i64>
+#[derive(Default)]
+pub struct Aliases {
+    pub map: HashMap<i64, i64>
 }
 
 impl Aliases {
@@ -469,7 +470,7 @@ pub async fn get_tags(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<Ha
 // rock -> {1, 2}
 //
 // made for the sake of optimization
-fn invert_indexes(by_track: &HashMap<i64, Vec<Tag>>) -> HashMap<i64, HashSet<i64>> {
+pub fn invert_indexes(by_track: &HashMap<i64, Vec<Tag>>) -> HashMap<i64, HashSet<i64>> {
 
     let mut reversed: HashMap<i64, HashSet<i64>> = HashMap::new();
 

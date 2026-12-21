@@ -66,7 +66,7 @@ fn matching_tracks(
 /// ## Returst list of all tags
 /// Format: **tag_id, tag_name, size**
 ///
-fn tag_list(by_track: &HashMap<i64, Vec<Tag>>, index: &TagIndex) -> Vec<(i64, String, usize)> {
+pub fn tag_list(by_track: &HashMap<i64, Vec<Tag>>, index: &TagIndex) -> Vec<(i64, String, usize)> {
     let mut names: HashMap<i64, String> = HashMap::new(); // tag_id to name
 
     for tags in by_track.values() {
