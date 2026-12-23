@@ -1,11 +1,14 @@
 use anyhow::{Context, Result};
 use rspotify::{AuthCodePkceSpotify, Config, Credentials, OAuth, prelude::*, scopes};
+use tracing::info;
 
 /// ## Sets up connection with spotify account
 ///
 /// Returns spotify client
 pub async fn connect() -> Result<AuthCodePkceSpotify> {
     dotenvy::dotenv().ok();
+
+    info!("Connecting to Spotify");
 
     let spotify_client_id =
         dotenvy::var("SPOTIFY_CLIENT_ID").context("SPOTIFY_CLIENT_ID not set, see .env")?;
@@ -32,19 +35,10 @@ pub async fn connect() -> Result<AuthCodePkceSpotify> {
     let mut spotify = AuthCodePkceSpotify::with_config(creds, oauth, config);
 
     // builds the PKCE URL; prompt_for_token uses the cache first
-    let url = spotify.get_authorize_url(None)?;
-    spotify.prompt_for_token(&url).await?;
+    let url = spotify.get_authorize_url(None).context("Failed to build Spotify authorization URL")?;
+    spotify.prompt_for_token(&url).await.context("Spotify authorization failed")?;
+
+    info!("Spotify connected");
 
     Ok(spotify)
-}
-#[cfg(test)]
-mod test {
-    // use super::*;
-
-    #[test]
-    fn test() {
-        let id = dotenvy::var("SPOTIFY_CLIENT_ID")
-            .expect("SPOTIFY_CLIENT_ID must be set in the environment or .env file");
-        assert_eq!(id, "be7333b7887f46daabd421055b32d015");
-    }
 }

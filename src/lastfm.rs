@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::time::Duration;
+use tracing::{debug, error, warn};
 
 const ERROR_LIMIT: i32 = 5;
 const JUNK: &[&str] = &["seen live", "favorites", "favourite", "albums i own"];
@@ -103,10 +104,13 @@ pub async fn lastfm_main_loop() -> anyhow::Result<()> {
             }
             Err(e) => {
                 if let Some(msg) = fatal_message(&e) {
+                    error!("Last.fm enrichment aborted: {msg}");
                     pb.println(msg);
                     return Err(e);
                 }
 
+                warn!(track_id = track.track_id, artist = %track.artist,
+                title = %track.track_title, "enrichment failed: {e:#}");
                 error_counter += 1;
                 pb.println(format!(
                     "ERROR {} - {}: {e:#}",
@@ -121,6 +125,7 @@ pub async fn lastfm_main_loop() -> anyhow::Result<()> {
                     Some(&e.to_string()),
                 )
                 .await?;
+
                 if error_counter >= ERROR_LIMIT {
                     pb.println(format!(
                         "Stopping after {} consecutive errors.",
@@ -284,8 +289,10 @@ async fn get_metadata(
     let key = make_key(kind, artist, title_or_album);
 
     if let Some(data) = db::find_key(pool, source, &key).await? {
+        debug!(%key, "cache hit");
         return Ok(data);
     }
+    debug!(%key, "cache miss, fetching from network");
 
     let data = fetch_from_network(source, client, api_key, kind, artist, title_or_album).await?;
     db::save_key(pool, source, &key, &Utc::now().to_rfc3339(), &data).await?;

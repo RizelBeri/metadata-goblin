@@ -1,9 +1,13 @@
 use crate::lastfm::normalize_tag;
 use crate::spotify::client::{Album, Artist, Track};
 use anyhow::{Context, bail};
-use sqlx::{query, query_as, query_scalar, sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool};
+use sqlx::{
+    Error, SqliteConnection, SqlitePool, query, query_as, query_scalar,
+    sqlite::SqliteConnectOptions,
+};
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
+use tracing::info;
 // use dioxus::html::completions::CompleteWithBraces::map;
 
 const MAX_ATTEMPT: i64 = 3;
@@ -34,6 +38,8 @@ pub async fn connect() -> anyhow::Result<SqlitePool> {
         .run(&pool)
         .await
         .context("Failed to run migrations")?;
+
+    info!("Migration successful");
 
     Ok(pool)
 }
@@ -440,7 +446,7 @@ pub async fn get_tracks(pool: &SqlitePool) -> anyhow::Result<Vec<DisplayTrack>> 
     .await?)
 }
 
-// returns Hasm map of tag id and its tags sorted by descending score
+// returns HashMap of tag id and its tags sorted by descending score
 pub async fn get_tags(
     pool: &SqlitePool,
     aliases: &Aliases,
@@ -533,6 +539,8 @@ pub async fn delete_tag(pool: &SqlitePool, tag_id: i64) -> anyhow::Result<()> {
     }
     tx.commit().await?;
 
+    info!(tag_id, "tag deleted");
+
     Ok(())
 }
 
@@ -553,10 +561,12 @@ pub async fn create_tag(pool: &SqlitePool, name: &str) -> anyhow::Result<i64> {
     .await
     .map_err(map_tag_error)?;
 
+    info!(tag_id = result.last_insert_rowid(), name = %name, "tag created");
+
     Ok(result.last_insert_rowid())
 }
 
-// SUSPEND TO FUTURE IMLEMENTATION
+// SUSPEND TO FUTURE IMPLEMENTATION
 
 // Shenanigans
 
@@ -593,14 +603,13 @@ pub async fn create_tag(pool: &SqlitePool, name: &str) -> anyhow::Result<i64> {
 //     Ok(())
 // }
 
-
 /// Get-or-create by name, then attach to the track. One transaction,
 /// so a failed link can't leave an orphan tag behind.
 // pub async fn add_tag_to_track(pool: &SqlitePool, track_id: i64, name: &str) -> anyhow::Result<i64> {
 //     let name = name.trim();
 //     let normalized = normalize_tag(name);
 //     if normalized.is_empty() {
-//         bail!("Tag cannot be emplty");
+//         bail!("Tag cannot be empty");
 //     }
 //
 //     let mut tx = pool.begin().await?;
@@ -638,6 +647,8 @@ pub async fn rename_tag(pool: &SqlitePool, tag_id: i64, new_name: &str) -> anyho
     if result.rows_affected() == 0 {
         bail!("Tag with id {} doesn't exist", tag_id);
     }
+
+    info!(tag_id, name = %new_name, "tag renamed");
 
     Ok(())
 }
@@ -696,8 +707,8 @@ mod tests {
         Ok(())
     }
 
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use sqlx::SqlitePool;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
     // Minimal schema: same keys and ON DELETE behavior as the real tables.
     // Later you can replace this with: const SCHEMA: &str = include_str!("../sql/schema.sql");
@@ -754,9 +765,9 @@ mod tests {
         (1, 10, 'lastfm', 'artist', 0.5),
         (1, 20, 'lastfm', 'artist', 0.4)",
         )
-            .execute(&pool)
-            .await
-            .unwrap();
+        .execute(&pool)
+        .await
+        .unwrap();
 
         pool
     }
@@ -771,12 +782,24 @@ mod tests {
 
         delete_tag(&pool, 10).await.unwrap();
 
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 10").await, 0);
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 10").await,
+            0
+        );
         // Proves the cascade is active at runtime
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM track_tags WHERE tag_id = 10").await, 0);
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM track_tags WHERE tag_id = 10").await,
+            0
+        );
         // The other tag and its link are untouched
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 20").await, 1);
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM track_tags WHERE tag_id = 20").await, 1);
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 20").await,
+            1
+        );
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM track_tags WHERE tag_id = 20").await,
+            1
+        );
     }
 
     #[tokio::test]
@@ -800,9 +823,11 @@ mod tests {
             // tx dropped here without commit
         }
 
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 10").await, 1);
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 10").await,
+            1
+        );
     }
-
 
     async fn migrated_pool() -> SqlitePool {
         // max_connections(1): each new connection to ":memory:" would be a separate empty database
@@ -880,14 +905,137 @@ mod tests {
         let id = create_tag(&pool, "rock").await.unwrap();
 
         let before: String = sqlx::query_scalar("SELECT updated_at FROM tags WHERE id = ?")
-            .bind(id).fetch_one(&pool).await.unwrap();
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
 
         rename_tag(&pool, id, "Rock Music").await.unwrap();
 
         let after: String = sqlx::query_scalar("SELECT updated_at FROM tags WHERE id = ?")
-            .bind(id).fetch_one(&pool).await.unwrap();
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
 
         // the default has second precision, the trigger writes milliseconds, so they differ
         assert_ne!(before, after);
+    }
+
+    // Вставити в кінець `mod tests` у src/db.rs (перед останньою дужкою `}`)
+
+    fn album(album_type: &str) -> Album {
+        Album {
+            spotify_id: "al1".into(),
+            title: "Album".into(),
+            album_type: album_type.into(),
+            release_date: "2020".into(),
+            release_date_precision: "year".into(),
+            cover_url: None,
+            artists: vec![],
+        }
+    }
+
+    fn track(title: &str) -> Track {
+        Track {
+            spotify_id: "tr1".into(),
+            title: title.into(),
+            duration_ms: 1000,
+            explicit: false,
+            isrc: None,
+            added_at: "2026-01-01T00:00:00Z".into(),
+            album: album("album"),
+            artists: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn upsert_track_twice_keeps_one_row() {
+        let pool = migrated_pool().await;
+        let mut conn = pool.acquire().await.unwrap();
+        let album_id = upsert_album(&mut conn, &album("album")).await.unwrap();
+
+        let first = upsert_track(&mut conn, album_id, &track("Old"))
+            .await
+            .unwrap();
+        let second = upsert_track(&mut conn, album_id, &track("New"))
+            .await
+            .unwrap();
+        drop(conn); // пул має лише одне з'єднання
+
+        assert_eq!(first, second);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tracks").await, 1);
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM tracks WHERE title = 'New'").await,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn third_retry_marks_track_failed() {
+        let pool = migrated_pool().await;
+        let mut conn = pool.acquire().await.unwrap();
+        let album_id = upsert_album(&mut conn, &album("album")).await.unwrap();
+        let id = upsert_track(&mut conn, album_id, &track("Song"))
+            .await
+            .unwrap();
+        drop(conn);
+
+        // черзі потрібен основний виконавець
+        sqlx::query("INSERT INTO artists (id, spotify_id, name) VALUES (1, 'ar1', 'Artist')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO track_artists (track_id, artist_id, position) VALUES (?, 1, 0)")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            get_tracks_for_enrichment(&pool, "lastfm")
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        for _ in 0..3 {
+            set_enrichment_status(
+                &pool,
+                id,
+                "lastfm",
+                EnrichmentStatus::Retry,
+                Some("timeout"),
+            )
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM enrichment_status WHERE status = 'failed'"
+            )
+            .await,
+            1
+        );
+        assert!(
+            get_tracks_for_enrichment(&pool, "lastfm")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_album_type_is_rejected() {
+        let pool = migrated_pool().await;
+        let mut conn = pool.acquire().await.unwrap();
+
+        let result = upsert_album(&mut conn, &album("podcast")).await;
+        drop(conn);
+
+        assert!(result.is_err());
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM albums").await, 0);
     }
 }

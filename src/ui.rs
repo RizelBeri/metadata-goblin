@@ -1,6 +1,9 @@
 use crate::Db;
-use crate::db::{create_tag, rename_tag, get_tags, get_tracks, invert_indexes, Aliases, DisplayTrack, Tag, delete_tag};
-use crate::filter::{matching_tracks, search_tags, tag_list, Mode, TagIndex, track_search};
+use crate::db::{
+    Aliases, DisplayTrack, Tag, create_tag, delete_tag, get_tags, get_tracks, invert_indexes,
+    rename_tag,
+};
+use crate::filter::{Mode, TagIndex, matching_tracks, search_tags, tag_list, track_search};
 use dioxus::core::Element;
 use dioxus::core_macro::component;
 use dioxus::hooks::{use_context_provider, use_signal};
@@ -18,10 +21,20 @@ pub struct Library {
 
 impl Library {
     pub async fn load(pool: SqlitePool, aliases: Aliases) -> anyhow::Result<Self> {
+        let started = std::time::Instant::now();
+
         let tracks = get_tracks(&pool).await?;
         let by_track = get_tags(&pool, &aliases).await?;
         let index = invert_indexes(&by_track);
         let tags = tag_list(&by_track, &index);
+
+        info!(
+            tracks = tracks.len(),
+            tags = tags.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "library loaded"
+        );
+
         Ok(Self {
             tracks,
             by_track,
@@ -110,13 +123,12 @@ fn TrackList() -> Element {
         None => rsx! { "counting... " },
         Some(Err(e)) => rsx! { "query error {e}" },
         Some(Ok(lib)) => {
-            let matching = matching_tracks(
-                &lib.index,
-                &*selected_tags.read(),
-                *mode.read()
-            );
+            let matching = matching_tracks(&lib.index, &*selected_tags.read(), *mode.read());
 
-            let filtered_tracks = track_search(&lib.tracks, matching.as_ref(), &*search_query.read());
+            println!("Track list load!");
+
+            let filtered_tracks =
+                track_search(&lib.tracks, matching.as_ref(), &*search_query.read());
 
             let total = filtered_tracks.len();
             let last_page = total.div_ceil(PAGE_SIZE).saturating_sub(1);
@@ -309,8 +321,6 @@ fn TagList() -> Element {
     }
 }
 
-
-
 #[component]
 fn TagSearchBox(mut search_query: Signal<String>) -> Element {
     rsx! {
@@ -326,7 +336,6 @@ fn TagSearchBox(mut search_query: Signal<String>) -> Element {
 
     }
 }
-
 
 #[component]
 fn TopBar() -> Element {
@@ -424,7 +433,7 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
                 .take(20)
                 .cloned()
                 .collect(),
-            _ => Vec::new()
+            _ => Vec::new(),
         }
     };
 
@@ -434,21 +443,23 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
         let name = new_name();
         let pool = db_add.0.clone();
         spawn(async move {
-           match create_tag(&pool, &name).await {
-               Ok(_) => {
-                   new_name.set(String::new());
-                   message.set(None);
-                   library.restart();
-               }
-               Err(e) => message.set(Some(e.to_string())),
-           }
+            match create_tag(&pool, &name).await {
+                Ok(_) => {
+                    new_name.set(String::new());
+                    message.set(None);
+                    library.restart();
+                }
+                Err(e) => {
+                    warn!(tag_name = name, "creation failed:  {e}");
+                    message.set(Some(e.to_string()))}
+            }
         });
     };
 
     // Handler: Rename Tag
     let db_rename = db.clone();
     let on_rename = move |_| {
-        let Some((id, _)) = target() else {  return  };
+        let Some((id, _)) = target() else { return };
         let updated = rename_input();
         let pool = db_rename.0.clone();
         spawn(async move {
@@ -459,7 +470,9 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
                     message.set(None);
                     library.restart();
                 }
-                Err(e) => message.set(Some(e.to_string())),
+                Err(e) => {
+                    warn!(tag_id = id, "rename failed: {e}");
+                    message.set(Some(e.to_string())) }
             }
         });
     };
@@ -469,9 +482,9 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
     let on_delete = move |_| {
         if !confirming() {
             confirming.set(true);
-            return ;
+            return;
         }
-        let Some((id, _)) = target() else { return  };
+        let Some((id, _)) = target() else { return };
         let pool = db_delete.0.clone();
         spawn(async move {
             match delete_tag(&pool, id).await {
@@ -483,12 +496,11 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
                     library.restart()
                 }
                 Err(e) => {
+                    warn!(tag_id = id, "delete failed: {e}");
                     confirming.set(false);
                     message.set(Some(e.to_string()))
-                },
-
+                }
             }
-
         });
     };
 
@@ -584,7 +596,6 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
         }
     }
 }
-
 
 // HELPERS
 fn format_duration(ms: Option<u64>) -> String {
