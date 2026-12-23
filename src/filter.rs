@@ -59,7 +59,6 @@ pub fn matching_tracks(
 
             return Some(result);
         }
-        _ => None,
     }
 }
 
