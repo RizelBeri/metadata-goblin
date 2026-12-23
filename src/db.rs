@@ -1,6 +1,7 @@
+use std::collections::{HashMap, HashSet};
 use crate::spotify::client::{Album, Artist, Track};
 use anyhow::Context;
-use sqlx::{Error, SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
+use sqlx::{query_as, sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool};
 use std::str::FromStr;
 
 const MAX_ATTEMPT: i64 = 3;
@@ -237,7 +238,7 @@ pub async fn find_key(pool: &SqlitePool, source: &str, key: &str) -> Result<Opti
     .await
 }
 
-// adding key and raw JSON to raw_metadata table if there are no data for tihis track
+// adding key and raw JSON to raw_metadata table if there are no data for this track
 pub async fn save_key(
     pool: &SqlitePool,
     source: &str,
@@ -323,6 +324,7 @@ impl EnrichmentStatus {
         }
     }
 }
+
 // sets enrichment status
 // Note: 'failed' is never sent from Rust. The CASE below promotes
 // 'retry' to 'failed' once attempts reach MAX_ATTEMPT.
@@ -349,4 +351,192 @@ pub async fn set_enrichment_status(
         .execute(pool).await?;
 
     Ok(())
+}
+
+
+// -----------------
+// MAIN QUERIES
+// -----------------
+
+#[derive(Default)]
+pub struct Aliases {
+    pub map: HashMap<i64, i64>
+}
+
+impl Aliases {
+    fn canonical(&self, id: i64) -> i64{
+        self.map.get(&id).copied().unwrap_or(id)
+    }
+}
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+struct TagRow {
+    track_id: i64,
+    tag_id: i64,
+    name: String,
+    score: Option<f64>,
+    source_level: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tag {
+    pub tag_id: i64,
+    pub name: String,
+    pub score: Option<f64>,
+    pub source_level: String
+}
+
+// Store info for track to later display it via UI
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct DisplayTrack {
+    // Base info
+    pub track_id: i64,
+    pub track_title: String,
+    pub artist: Option<String>,
+    pub album_title: Option<String>,
+    pub cover_url: Option<String>,
+
+    // DETAILED INFO
+    pub duration_ms: Option<u64>,
+    pub explicit: bool,
+
+    // Enrichment
+    pub status: Option<String>,
+    pub source: Option<String>,
+
+    // pub tags: Option<Vec<TrackTags>>
+}
+
+
+pub async fn get_tracks(pool: &SqlitePool) -> anyhow::Result<Vec<DisplayTrack>> {
+    Ok(sqlx::query_as::<_, DisplayTrack>(r#"SELECT
+        t.id AS track_id,
+        t.isrc AS isrc,
+        t.title AS track_title,
+        t.duration_ms AS duration_ms,
+        t.explicit AS explicit,
+        al.title AS album_title,
+        al.cover_url as cover_url,
+        ec.source as source,
+        ec.status as status,
+        GROUP_CONCAT(ar.name, ', ') AS artist
+        FROM tracks t
+        LEFT JOIN albums al ON t.album_id = al.id
+        LEFT JOIN track_artists ta ON t.id = ta.track_id
+        LEFT JOIN artists ar ON ta.artist_id = ar.id
+        LEFT JOIN enrichment_status ec ON t.id = ec.track_id
+        WHERE t.active = 1
+        GROUP BY t.id
+    "#
+    ).fetch_all(pool).await?)
+}
+
+// returns Hasm map of tag id and its tags sorted by descending score
+pub async fn get_tags(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<HashMap<i64, Vec<Tag>>> {
+    let rows = query_as::<_, TagRow>(r#" SELECT
+        tt.track_id AS track_id,
+        tt.tag_id AS tag_id,
+        t.name AS name,
+        tt.source_level AS source_level,
+        MAX(tt.score) AS score
+        FROM track_tags tt
+        JOIN tags t ON t.id = tt.tag_id
+        JOIN tracks tr ON tr.id = tt.track_id
+        WHERE tr.active = 1
+        GROUP BY tt.track_id, tt.tag_id
+        ORDER BY score DESC
+        "#,
+    ).fetch_all(pool).await?;
+
+    let mut map: HashMap<i64, Vec<Tag>> = HashMap::new();
+    for row in rows {
+        let cid = aliases.canonical(row.tag_id);
+        let tags = map.entry(row.track_id).or_default();
+        if tags.iter().any(|t| t.tag_id == cid) {
+            continue;
+        }
+        tags.push(Tag { tag_id: cid, name: row.name, score: row.score, source_level: row.source_level})
+    }
+    Ok(map)
+}
+
+
+// transform indexes from
+// track 1 -> {indie, rock}
+// track 2 -> {rock}
+//
+// to
+//
+// indie -> {1}
+// rock -> {1, 2}
+//
+// made for the sake of optimization
+pub fn invert_indexes(by_track: &HashMap<i64, Vec<Tag>>) -> HashMap<i64, HashSet<i64>> {
+
+    let mut reversed: HashMap<i64, HashSet<i64>> = HashMap::new();
+
+    for (track_id, tags) in by_track {
+        for tag in tags {
+            reversed.entry(tag.tag_id).or_default().insert(*track_id);
+        }
+    }
+    reversed
+}
+pub async fn get_display_tags(pool: &SqlitePool) -> anyhow::Result<Option<Vec<String>>> {
+    let tags = sqlx::query_scalar::<_, String>(r#"
+        SELECT t.name FROM tags t
+        JOIN track_tags tt ON t.id = tt.tag_id
+        GROUP BY t.id
+        ORDER BY MAX(tt.score) DESC"#)
+        .fetch_all(pool).await?;
+
+    if tags.is_empty() {
+        Ok(None)
+    }
+    else { Ok(Some(tags)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tag(id: i64) -> Tag {
+        Tag { tag_id: id, name: format!("t{id}"), score: Some(1.0), source_level: "artist".into() }
+    }
+
+    #[test]
+    fn invert_basci() {
+        let mut by_track = HashMap::new();
+
+        by_track.insert(1, vec![tag(10), tag(20)]);
+        by_track.insert(2, vec![tag(10)]);
+
+        let idx = invert_indexes(&by_track);
+
+        assert_eq!(idx[&10], HashSet::from([1, 2]));
+        assert_eq!(idx[&20], HashSet::from([1]));
+        assert!(!idx.contains_key(&30));
+    }
+
+    #[test]
+    fn canonical_aliases() {
+        let a = Aliases { map: HashMap::from([(1, 2)])};
+
+        assert_eq!(a.canonical(1), 2);
+        assert_eq!(a.canonical(9), 9);
+    }
+
+    #[tokio::test]
+    async fn tag_match_db() -> anyhow::Result<()>{
+        let pool = connect().await?;
+
+        let aliases = Aliases { map: HashMap::new() };
+
+        let by_track = get_tags(&pool, &aliases).await?;
+        let idx = invert_indexes(&by_track);
+
+        let (tag_id, tracks) = idx.iter().next().unwrap();
+        println!("tag {tag_id} -> {} tracks", tracks.len());
+
+        Ok(())
+    }
 }

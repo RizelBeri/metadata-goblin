@@ -1,0 +1,623 @@
+
+/* =========================================
+   THEME VARIABLES
+========================================= */
+
+:root {
+    color-scheme: dark;
+
+    --bg-main: #111114;
+    --bg-aside: #17171c;
+    --bg-surface: #1d1d24;
+    --bg-hover: #262630;
+    --bg-selected: #302943;
+
+    --text-primary: #ededf2;
+    --text-secondary: #aaa9b5;
+    --text-muted: #777684;
+
+    --accent: #a78bfa;
+    --accent-hover: #bba5ff;
+    --accent-soft: rgba(167, 139, 250, 0.13);
+
+    --border: #303039;
+    --border-hover: #494453;
+
+    --success: #79cba0;
+    --warning: #e6b96c;
+    --danger: #e17f87;
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+
+    --transition: 160ms ease;
+}
+
+:root.light {
+    color-scheme: light;
+
+    --bg-main: #f5f5f8;
+    --bg-aside: #ededf2;
+    --bg-surface: #ffffff;
+    --bg-hover: #eeeaf5;
+    --bg-selected: #e9e1fa;
+
+    --text-primary: #25232d;
+    --text-secondary: #625e6d;
+    --text-muted: #918c9b;
+
+    --accent: #7954c8;
+    --accent-hover: #6841b8;
+    --accent-soft: rgba(121, 84, 200, 0.10);
+
+    --border: #dedbe5;
+    --border-hover: #c4b8d8;
+
+    --success: #35885c;
+    --warning: #a97926;
+    --danger: #bd525e;
+}
+
+
+/* =========================================
+   GLOBAL
+========================================= */
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html,
+body {
+    height: 100%;
+    width: 100%;
+}
+
+body {
+    font-family:
+            Inter,
+            -apple-system,
+            BlinkMacSystemFont,
+            "Segoe UI",
+            sans-serif;
+
+    background: var(--bg-main);
+    color: var(--text-primary);
+
+    font-size: 14px;
+    line-height: 1.5;
+
+    transition:
+            background var(--transition),
+            color var(--transition);
+}
+
+button,
+input {
+    font: inherit;
+}
+
+button {
+    cursor: pointer;
+}
+
+::selection {
+    background: var(--accent-soft);
+    color: var(--text-primary);
+}
+
+
+/* =========================================
+   SCROLLBARS
+========================================= */
+
+::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--border-hover);
+    border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}
+
+
+/* =========================================
+   LAYOUT
+========================================= */
+
+#main {
+    display: flex;
+    flex-direction: column;
+
+    height: 100%;
+    width: 100%;
+
+    overflow: hidden;
+}
+
+main {
+    display: grid;
+
+    grid-template-columns:
+        240px
+        1px
+        minmax(0, 1fr)
+        1px
+        280px;
+
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+
+    overflow: hidden;
+}
+
+header {
+    display: flex;
+    align-items: center;
+
+    background: var(--bg-aside);
+    color: var(--text-primary);
+
+    border-bottom: 1px solid var(--border);
+
+    transition:
+            background var(--transition),
+            color var(--transition);
+}
+
+aside,
+section {
+    padding: 1rem;
+
+    min-width: 0;
+    min-height: 0;
+
+    overflow-y: auto;
+    overflow-x: hidden;
+
+    color: var(--text-primary);
+
+    transition:
+            background var(--transition),
+            color var(--transition);
+}
+
+aside {
+    background: var(--bg-aside);
+}
+
+section {
+    background: var(--bg-main);
+}
+
+hr {
+    border: none;
+
+    width: 1px;
+    height: 100%;
+
+    background: var(--border);
+}
+
+
+/* =========================================
+   HEADINGS
+========================================= */
+
+h2 {
+    font-size: 12px;
+    font-weight: 650;
+
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+
+    color: var(--text-secondary);
+
+    margin-bottom: 16px;
+}
+
+aside > h2,
+section > h2 {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+}
+
+
+/* =========================================
+   SEARCH
+========================================= */
+
+.search-box {
+    position: sticky;
+    top: -1rem;
+    z-index: 10;
+
+    margin-top: -1rem;
+    padding: 1rem 0 16px;
+
+    background: var(--bg-aside);
+
+    transition: background var(--transition);
+}
+
+.search-box input {
+    display: block;
+    width: 100%;
+
+    padding: 10px 13px;
+
+    color: var(--text-primary);
+    background: var(--bg-main);
+
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+
+    outline: none;
+
+    transition:
+            border-color var(--transition),
+            box-shadow var(--transition),
+            background var(--transition);
+}
+
+.search-box input::placeholder {
+    color: var(--text-muted);
+}
+
+.search-box input:hover {
+    border-color: var(--border-hover);
+}
+
+.search-box input:focus {
+    border-color: var(--accent);
+
+    box-shadow:
+            0 0 0 3px var(--accent-soft);
+}
+
+section .search-box {
+    background: var(--bg-main);
+}
+
+
+/* =========================================
+   TRACK LIST
+========================================= */
+
+.track-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+
+    list-style: none;
+    min-width: 0;
+}
+
+.track-list li {
+    display: block;
+
+    min-width: 0;
+    width: 100%;
+
+    padding: 11px 13px;
+
+    background: transparent;
+
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+
+    color: var(--text-secondary);
+
+    cursor: pointer;
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+
+    transition:
+            background var(--transition),
+            border-color var(--transition),
+            color var(--transition);
+}
+
+.track-list li:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.track-list li.selected {
+    background: var(--bg-selected);
+
+    border-color: var(--border-hover);
+
+    color: var(--accent-hover);
+}
+
+.track-list li:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+
+/* Optional track row structure */
+
+.track-title {
+    font-size: 14px;
+    font-weight: 550;
+
+    color: var(--text-primary);
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.track-subtitle {
+    margin-top: 3px;
+
+    font-size: 12px;
+    color: var(--text-muted);
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.track-list li.selected .track-title {
+    color: var(--accent-hover);
+}
+
+
+/* =========================================
+   TAG LIST
+========================================= */
+
+.tag-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+
+    list-style: none;
+    min-width: 0;
+}
+
+.tag-list li {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+
+    min-width: 0;
+
+    padding: 7px 9px;
+
+    color: var(--text-secondary);
+
+    border-radius: var(--radius-sm);
+
+    font-size: 13px;
+
+    transition:
+            background var(--transition),
+            color var(--transition);
+}
+
+.tag-list li:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.tag-list li label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.tag-list input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+
+    accent-color: var(--accent);
+
+    cursor: pointer;
+}
+
+
+/* =========================================
+   TRACK INFORMATION
+========================================= */
+
+.track-info-box {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 9px;
+
+    width: 100%;
+    min-width: 0;
+}
+
+.track-info-box img {
+    display: block;
+
+    width: 100%;
+    max-width: 200px;
+
+    aspect-ratio: 1;
+    object-fit: cover;
+
+    background: var(--bg-surface);
+
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+
+    margin-bottom: 8px;
+}
+
+.track-info-box h2 {
+    width: 100%;
+
+    margin: 0;
+
+    padding: 0;
+    border: none;
+
+    font-size: 17px;
+    font-weight: 650;
+
+    letter-spacing: normal;
+    text-transform: none;
+
+    color: var(--text-primary);
+
+    overflow-wrap: anywhere;
+}
+
+.track-info-box h3 {
+    width: 100%;
+
+    font-size: 14px;
+    font-weight: 500;
+
+    color: var(--text-secondary);
+
+    overflow-wrap: anywhere;
+}
+
+.track-info-box p {
+    width: 100%;
+
+    font-size: 13px;
+    color: var(--text-muted);
+
+    overflow-wrap: anywhere;
+}
+
+
+/* =========================================
+   DETAILS / COLLAPSIBLE SECTIONS
+========================================= */
+
+details {
+    width: 100%;
+
+    border-top: 1px solid var(--border);
+
+    padding-top: 10px;
+    margin-top: 8px;
+}
+
+summary {
+    color: var(--text-secondary);
+
+    font-size: 13px;
+    font-weight: 550;
+
+    cursor: pointer;
+    user-select: none;
+
+    transition: color var(--transition);
+}
+
+summary:hover {
+    color: var(--accent);
+}
+
+details[open] summary {
+    margin-bottom: 12px;
+}
+
+
+/* =========================================
+   BUTTONS
+========================================= */
+
+button {
+    color: var(--text-primary);
+}
+
+.theme-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 36px;
+    height: 36px;
+
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+
+    transition:
+            background var(--transition),
+            color var(--transition),
+            border-color var(--transition);
+}
+
+.theme-btn:hover {
+    background: var(--bg-hover);
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.theme-btn:active {
+    transform: scale(0.96);
+}
+
+
+/* =========================================
+   FOCUS STATES
+========================================= */
+
+button:focus-visible,
+input:focus-visible,
+.track-list li:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+
+/* =========================================
+   EMPTY / LOADING STATES
+========================================= */
+
+.empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+
+    padding: 32px 16px;
+
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.empty-state p {
+    font-size: 13px;
+}
+
+
+/* =========================================
+   RESPONSIVE DETAILS
+========================================= */
+
+@media (max-width: 900px) {
+    .track-info-box img {
+        max-width: 150px;
+    }
+}
