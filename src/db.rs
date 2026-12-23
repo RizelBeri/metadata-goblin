@@ -1,7 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use crate::lastfm::normalize_tag;
 use crate::spotify::client::{Album, Artist, Track};
-use anyhow::{bail, Context};
-use sqlx::{query_as, sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool, query};
+use anyhow::{Context, bail};
+use sqlx::{Error, SqliteConnection, SqlitePool, query, query_as, sqlite::SqliteConnectOptions};
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 const MAX_ATTEMPT: i64 = 3;
@@ -108,8 +109,7 @@ pub async fn upsert_track(
             explicit=excluded.explicit,
             isrc=excluded.isrc,
             added_at=excluded.added_at,
-            active=1,
-            updated_at=CURRENT_TIMESTAMP
+            active=1
         returning id as "id!""#,
         track.spotify_id,
         album_id,
@@ -182,6 +182,15 @@ pub async fn deactivate_all_tracks(conn: &mut SqliteConnection) -> anyhow::Resul
     .execute(conn)
     .await?;
     Ok(())
+}
+
+fn map_tag_error(e: sqlx::Error) -> anyhow::Error {
+    match &e {
+        sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
+            anyhow::anyhow!("A tag with this name already exists")
+        }
+        _ => e.into(),
+    }
 }
 
 // -----------------
@@ -353,18 +362,17 @@ pub async fn set_enrichment_status(
     Ok(())
 }
 
-
 // -----------------
 // MAIN QUERIES
 // -----------------
 
 #[derive(Default)]
 pub struct Aliases {
-    pub map: HashMap<i64, i64>
+    pub map: HashMap<i64, i64>,
 }
 
 impl Aliases {
-    fn canonical(&self, id: i64) -> i64{
+    fn canonical(&self, id: i64) -> i64 {
         self.map.get(&id).copied().unwrap_or(id)
     }
 }
@@ -382,7 +390,7 @@ pub struct Tag {
     pub tag_id: i64,
     pub name: String,
     pub score: Option<f64>,
-    pub source_level: String
+    pub source_level: String,
 }
 
 // Store info for track to later display it via UI
@@ -402,13 +410,12 @@ pub struct DisplayTrack {
     // Enrichment
     pub status: Option<String>,
     pub source: Option<String>,
-
     // pub tags: Option<Vec<TrackTags>>
 }
 
-
 pub async fn get_tracks(pool: &SqlitePool) -> anyhow::Result<Vec<DisplayTrack>> {
-    Ok(sqlx::query_as::<_, DisplayTrack>(r#"SELECT
+    Ok(sqlx::query_as::<_, DisplayTrack>(
+        r#"SELECT
         t.id AS track_id,
         t.isrc AS isrc,
         t.title AS track_title,
@@ -426,13 +433,19 @@ pub async fn get_tracks(pool: &SqlitePool) -> anyhow::Result<Vec<DisplayTrack>> 
         LEFT JOIN enrichment_status ec ON t.id = ec.track_id
         WHERE t.active = 1
         GROUP BY t.id
-    "#
-    ).fetch_all(pool).await?)
+    "#,
+    )
+    .fetch_all(pool)
+    .await?)
 }
 
 // returns Hasm map of tag id and its tags sorted by descending score
-pub async fn get_tags(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<HashMap<i64, Vec<Tag>>> {
-    let rows = query_as::<_, TagRow>(r#" SELECT
+pub async fn get_tags(
+    pool: &SqlitePool,
+    aliases: &Aliases,
+) -> anyhow::Result<HashMap<i64, Vec<Tag>>> {
+    let rows = query_as::<_, TagRow>(
+        r#" SELECT
         tt.track_id AS track_id,
         tt.tag_id AS tag_id,
         t.name AS name,
@@ -445,7 +458,9 @@ pub async fn get_tags(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<Ha
         GROUP BY tt.track_id, tt.tag_id
         ORDER BY score DESC
         "#,
-    ).fetch_all(pool).await?;
+    )
+    .fetch_all(pool)
+    .await?;
 
     let mut map: HashMap<i64, Vec<Tag>> = HashMap::new();
     for row in rows {
@@ -454,11 +469,15 @@ pub async fn get_tags(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<Ha
         if tags.iter().any(|t| t.tag_id == cid) {
             continue;
         }
-        tags.push(Tag { tag_id: cid, name: row.name, score: row.score, source_level: row.source_level})
+        tags.push(Tag {
+            tag_id: cid,
+            name: row.name,
+            score: row.score,
+            source_level: row.source_level,
+        })
     }
     Ok(map)
 }
-
 
 // transform indexes from
 // track 1 -> {indie, rock}
@@ -471,7 +490,6 @@ pub async fn get_tags(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<Ha
 //
 // made for the sake of optimization
 pub fn invert_indexes(by_track: &HashMap<i64, Vec<Tag>>) -> HashMap<i64, HashSet<i64>> {
-
     let mut reversed: HashMap<i64, HashSet<i64>> = HashMap::new();
 
     for (track_id, tags) in by_track {
@@ -482,26 +500,33 @@ pub fn invert_indexes(by_track: &HashMap<i64, Vec<Tag>>) -> HashMap<i64, HashSet
     reversed
 }
 pub async fn get_display_tags(pool: &SqlitePool) -> anyhow::Result<Option<Vec<String>>> {
-    let tags = sqlx::query_scalar::<_, String>(r#"
+    let tags = sqlx::query_scalar::<_, String>(
+        r#"
         SELECT t.name FROM tags t
         JOIN track_tags tt ON t.id = tt.tag_id
         GROUP BY t.id
-        ORDER BY MAX(tt.score) DESC"#)
-        .fetch_all(pool).await?;
+        ORDER BY MAX(tt.score) DESC"#,
+    )
+    .fetch_all(pool)
+    .await?;
 
     if tags.is_empty() {
         Ok(None)
+    } else {
+        Ok(Some(tags))
     }
-    else { Ok(Some(tags)) }
 }
 
+// -----------------
 // CRUD for tag
-
+// -----------------
 
 // DELETE
-pub async fn delete_tag(pool: &SqlitePool, tag_id: i64) -> anyhow::Result<()>{
+pub async fn delete_tag(pool: &SqlitePool, tag_id: i64) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
-    let result = query!("DELETE FROM tags WHERE id = ?", tag_id).execute(&mut *tx).await?;
+    let result = query!("DELETE FROM tags WHERE id = ?", tag_id)
+        .execute(&mut *tx)
+        .await?;
     if result.rows_affected() == 0 {
         bail!("No tags with id {} found", tag_id);
     }
@@ -510,14 +535,62 @@ pub async fn delete_tag(pool: &SqlitePool, tag_id: i64) -> anyhow::Result<()>{
     Ok(())
 }
 
+// CREATE
+pub async fn create_tag(pool: &SqlitePool, name: &str) -> anyhow::Result<i64> {
+    let normalized_name = normalize_tag(name);
+    if normalized_name.is_empty() {
+        bail!("Tag name cannot be empty")
+    }
 
+    let result = query!(
+        "
+        INSERT INTO tags (name, normalized_name) VAlUES (?, ?)",
+        name,
+        normalized_name
+    )
+    .execute(pool)
+    .await
+    .map_err(map_tag_error)?;
+
+    Ok(result.last_insert_rowid())
+}
+
+// UPDATE
+pub async fn rename_tag(pool: &SqlitePool, tag_id: i64, new_name: &str) -> anyhow::Result<()> {
+    let normalized_name = normalize_tag(new_name);
+    if normalized_name.is_empty() {
+        bail!("Tag name cannot be empty")
+    }
+
+    let result = query!(
+        "
+        UPDATE tags SET name = ?, normalized_name = ? WHERE id = ?",
+        new_name,
+        normalized_name,
+        tag_id
+    )
+    .execute(pool)
+    .await
+    .map_err(map_tag_error)?;
+
+    if result.rows_affected() == 0 {
+        bail!("Tag with id {} doesn't exist", tag_id);
+    }
+
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn tag(id: i64) -> Tag {
-        Tag { tag_id: id, name: format!("t{id}"), score: Some(1.0), source_level: "artist".into() }
+        Tag {
+            tag_id: id,
+            name: format!("t{id}"),
+            score: Some(1.0),
+            source_level: "artist".into(),
+        }
     }
 
     #[test]
@@ -536,17 +609,21 @@ mod tests {
 
     #[test]
     fn canonical_aliases() {
-        let a = Aliases { map: HashMap::from([(1, 2)])};
+        let a = Aliases {
+            map: HashMap::from([(1, 2)]),
+        };
 
         assert_eq!(a.canonical(1), 2);
         assert_eq!(a.canonical(9), 9);
     }
 
     #[tokio::test]
-    async fn tag_match_db() -> anyhow::Result<()>{
+    async fn tag_match_db() -> anyhow::Result<()> {
         let pool = connect().await?;
 
-        let aliases = Aliases { map: HashMap::new() };
+        let aliases = Aliases {
+            map: HashMap::new(),
+        };
 
         let by_track = get_tags(&pool, &aliases).await?;
         let idx = invert_indexes(&by_track);
@@ -555,5 +632,200 @@ mod tests {
         println!("tag {tag_id} -> {} tracks", tracks.len());
 
         Ok(())
+    }
+
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use sqlx::SqlitePool;
+
+    // Minimal schema: same keys and ON DELETE behavior as the real tables.
+    // Later you can replace this with: const SCHEMA: &str = include_str!("../sql/schema.sql");
+    const SCHEMA: &str = r#"
+    CREATE TABLE tracks (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL
+    );
+    CREATE TABLE tags (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        normalized_name TEXT NOT NULL UNIQUE,
+        category TEXT,
+        created_at TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE track_tags (
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+        source TEXT NOT NULL,
+        source_level TEXT NOT NULL,
+        score REAL,
+        PRIMARY KEY (track_id, tag_id, source, source_level)
+    );
+"#;
+
+    async fn test_pool() -> SqlitePool {
+        // max_connections(1): every new connection to ":memory:" is a separate,
+        // empty database, so the pool must reuse one connection.
+        // foreign_keys(true): ensures ON DELETE CASCADE is enforced in SQLite.
+        let opts = SqliteConnectOptions::new()
+            .in_memory(true)
+            .foreign_keys(true);
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .unwrap();
+
+        sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+
+        // One track, two tags, both tags linked to the track
+        sqlx::query("INSERT INTO tracks (id, title) VALUES (1, 'Song')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO tags (id, name, normalized_name) VALUES (10, 'Rock', 'rock'), (20, 'Pop', 'pop')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO track_tags (track_id, tag_id, source, source_level, score) VALUES
+        (1, 10, 'lastfm', 'artist', 0.5),
+        (1, 20, 'lastfm', 'artist', 0.4)",
+        )
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        pool
+    }
+
+    async fn count(pool: &SqlitePool, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn delete_tag_removes_tag_and_its_links() {
+        let pool = test_pool().await;
+
+        delete_tag(&pool, 10).await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 10").await, 0);
+        // Proves the cascade is active at runtime
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM track_tags WHERE tag_id = 10").await, 0);
+        // The other tag and its link are untouched
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 20").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM track_tags WHERE tag_id = 20").await, 1);
+    }
+
+    #[tokio::test]
+    async fn delete_tag_missing_id_returns_error() {
+        let pool = test_pool().await;
+
+        assert!(delete_tag(&pool, 999).await.is_err());
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tags").await, 2);
+    }
+
+    #[tokio::test]
+    async fn dropped_transaction_rolls_back() {
+        let pool = test_pool().await;
+
+        {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("DELETE FROM tags WHERE id = 10")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            // tx dropped here without commit
+        }
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM tags WHERE id = 10").await, 1);
+    }
+
+
+    async fn migrated_pool() -> SqlitePool {
+        // max_connections(1): each new connection to ":memory:" would be a separate empty database
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        pool
+    }
+
+    async fn normalized_of(pool: &SqlitePool, id: i64) -> String {
+        sqlx::query_scalar::<_, String>("SELECT normalized_name FROM tags WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn create_tag_stores_normalized_name() {
+        let pool = migrated_pool().await;
+        let id = create_tag(&pool, "  Hip   Hop ").await.unwrap();
+        assert_eq!(normalized_of(&pool, id).await, "hip hop");
+    }
+
+    #[tokio::test]
+    async fn create_tag_duplicate_fails_with_readable_message() {
+        let pool = migrated_pool().await;
+        create_tag(&pool, "rock").await.unwrap();
+
+        // "ROCK" normalizes to the same key as "rock"
+        let err = create_tag(&pool, "ROCK").await.unwrap_err();
+        assert!(err.to_string().contains("already exists"));
+    }
+
+    #[tokio::test]
+    async fn create_tag_empty_name_fails() {
+        let pool = migrated_pool().await;
+        assert!(create_tag(&pool, "   ").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rename_tag_updates_name_and_key() {
+        let pool = migrated_pool().await;
+        let id = create_tag(&pool, "rock").await.unwrap();
+
+        rename_tag(&pool, id, "Indie Rock").await.unwrap();
+
+        assert_eq!(normalized_of(&pool, id).await, "indie rock");
+    }
+
+    #[tokio::test]
+    async fn rename_into_existing_name_fails_and_changes_nothing() {
+        let pool = migrated_pool().await;
+        let rock = create_tag(&pool, "rock").await.unwrap();
+        create_tag(&pool, "pop").await.unwrap();
+
+        let err = rename_tag(&pool, rock, "Pop").await.unwrap_err();
+
+        assert!(err.to_string().contains("already exists"));
+        assert_eq!(normalized_of(&pool, rock).await, "rock");
+    }
+
+    #[tokio::test]
+    async fn rename_missing_id_fails() {
+        let pool = migrated_pool().await;
+        assert!(rename_tag(&pool, 999, "anything").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rename_bumps_updated_at_via_trigger() {
+        let pool = migrated_pool().await;
+        let id = create_tag(&pool, "rock").await.unwrap();
+
+        let before: String = sqlx::query_scalar("SELECT updated_at FROM tags WHERE id = ?")
+            .bind(id).fetch_one(&pool).await.unwrap();
+
+        rename_tag(&pool, id, "Rock Music").await.unwrap();
+
+        let after: String = sqlx::query_scalar("SELECT updated_at FROM tags WHERE id = ?")
+            .bind(id).fetch_one(&pool).await.unwrap();
+
+        // the default has second precision, the trigger writes milliseconds, so they differ
+        assert_ne!(before, after);
     }
 }
