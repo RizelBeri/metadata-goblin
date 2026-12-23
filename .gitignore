@@ -1,6 +1,7 @@
 /target
 /data
 /.idea
+/logs
 .env
 *.db
 *.db-shm

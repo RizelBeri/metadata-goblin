@@ -132,7 +132,9 @@ pub fn track_search<'a>(
             };
             let text_ok = q.is_empty()
                 || (t.track_title.to_lowercase().contains(&q)
-                    || t.artist.as_ref().is_some_and(|a| a.to_lowercase().contains(&q)));
+                    || t.artist
+                        .as_ref()
+                        .is_some_and(|a| a.to_lowercase().contains(&q)));
             tag_ok && text_ok
         })
         .collect()
