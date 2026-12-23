@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO tags (name, normalized_name) VAlUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7e348d75bcd89e90e204fc981cdc2b30735cdda60245530c33d88672c84eccd2"
+}

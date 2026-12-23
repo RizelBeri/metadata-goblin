@@ -26,7 +26,7 @@ For spotify to work you account have to haave Spotify Premium
 1. `git clone https://github.com/RizelBeri/metadata-goblin`
 2. `cp .env.example .env` and fill in the keys (list the variables)
 3. Database: created and migrated on first run, or restore the demo data:
-   `sqlite3 data/goblin.db < data/sql/dump.sql`
+   `sqlite3 goblin.db < sql/dump.sql`
 
 ## Run
 `dx serve`   (not `cargo run`: assets are bundled by the Dioxus CLI)
@@ -43,7 +43,7 @@ src/ui.rs      Dioxus components
 src/spotify    Spotify modul
 src/lastfm.rs  Lastfm modul
 migrations/    schema, indexes, triggers
-data/sql/dump.sql   demo data
+sql/dump.sql   demo data
 ```
 
 ## Database

@@ -4,6 +4,7 @@ mod lastfm;
 mod spotify;
 mod ui;
 
+use dioxus::desktop::WindowBuilder;
 use crate::ui::MainLayout;
 use dioxus::prelude::*;
 use sqlx::SqlitePool;
@@ -43,7 +44,14 @@ fn main() {
     dotenvy::dotenv().ok();
     let _guard = init_logging();
     info!("Metadata Goblin started");
-    dioxus::launch(App);
+    LaunchBuilder::desktop()
+        .with_cfg(
+            dioxus::desktop::Config::new()
+                .with_window(
+                    WindowBuilder::new().with_title("Metadata Goblin")
+                )
+        )
+        .launch(App);
 }
 
 const MAIN_CSS: Asset = asset!("/assets/main.css");
@@ -59,7 +67,7 @@ pub fn App() -> Element {
 
     rsx! {
         document::Stylesheet { href: MAIN_CSS }
-
+        document::Title{ "Metadata Goblin" }
         match &*pool.read() {
             None => rsx! { "loading..." },
             Some(Err(e)) => rsx! { "DB error: {e}" },

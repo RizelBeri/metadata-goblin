@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE tags SET name = ?, normalized_name = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "03b2d3e21aa7cb1dea98e31d4dbf74db1bcf8f151d203dd09dd30c8cf7d38770"
+}

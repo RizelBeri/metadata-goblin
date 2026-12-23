@@ -19,7 +19,7 @@ const MAX_ATTEMPT: i64 = 3;
 /// Returns SQLitePool structure.
 pub async fn connect() -> anyhow::Result<SqlitePool> {
     let database_url =
-        dotenvy::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:data/goblin.db".to_string());
+        dotenvy::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:goblin.db".to_string());
 
     // Which option will database have
     //

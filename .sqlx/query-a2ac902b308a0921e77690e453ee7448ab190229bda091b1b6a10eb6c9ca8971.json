@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into\n        tracks (spotify_id, album_id, title, duration_ms, explicit, isrc, added_at)\n        values (?, ?, ?, ?, ?, ?, ?)\n        on conflict(spotify_id) do UPDATE set\n            album_id=excluded.album_id,\n            title=excluded.title,\n            duration_ms=excluded.duration_ms,\n            explicit=excluded.explicit,\n            isrc=excluded.isrc,\n            added_at=excluded.added_at,\n            active=1\n        returning id as \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a2ac902b308a0921e77690e453ee7448ab190229bda091b1b6a10eb6c9ca8971"
+}
