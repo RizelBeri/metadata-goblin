@@ -1,5 +1,5 @@
 use crate::Db;
-use crate::db::{Aliases, DisplayTrack, Tag, get_tags, get_tracks, invert_indexes};
+use crate::db::{create_tag, rename_tag, get_tags, get_tracks, invert_indexes, Aliases, DisplayTrack, Tag, delete_tag};
 use crate::filter::{matching_tracks, search_tags, tag_list, Mode, TagIndex, track_search};
 use dioxus::core::Element;
 use dioxus::core_macro::component;
@@ -37,6 +37,8 @@ const TAG_LIST_LENGTH: usize = 100;
 
 #[component]
 pub fn MainLayout(db: Db) -> Element {
+    use_context_provider(|| db.clone());
+
     let library = use_resource(move || {
         let pool = db.0.clone();
         async move {
@@ -61,7 +63,6 @@ pub fn MainLayout(db: Db) -> Element {
 
         main {
             aside {
-                h2 { "Filter by tags" }
                 TagList { }
             }
 
@@ -206,7 +207,8 @@ fn TrackInfoItem(track: DisplayTrack) -> Element {
                 alt: ""
             }
 
-            h3 { "TITLE" }
+            h3 {class: "track-title",
+                "TITLE" }
             h2 { "{track.track_title}" }
 
             h3 { "ARTIST" }
@@ -232,6 +234,7 @@ fn TrackInfoItem(track: DisplayTrack) -> Element {
         }
 
         details {
+            summary { "Additional information" }
             h2 { }
             p { "Duration in ms: {track.duration_ms.unwrap_or(0)} "}
             p { "Duration in sec: {format_duration(track.duration_ms)} "}
@@ -247,8 +250,25 @@ fn TrackInfoItem(track: DisplayTrack) -> Element {
 }
 
 #[component]
+fn TrackSearchBar(mut search_query: Signal<String>) -> Element {
+    rsx! {
+        div { class: "search-box",
+            position: "sticky",
+            input {
+                r#type: "search",
+                placeholder: "Search track or artist...",
+                value: "{search_query}",
+                oninput: move |e| search_query.set(e.value()),
+            }
+        }
+
+    }
+}
+
+#[component]
 fn TagList() -> Element {
     let search_query = use_signal(String::new);
+    let mut modal_open = use_signal(|| false);
 
     let library = use_context::<Resource<anyhow::Result<Library>>>();
     let guard = library.read();
@@ -260,6 +280,14 @@ fn TagList() -> Element {
             let filtered_tags = search_tags(&lib.tags, &search_query());
 
             rsx! {
+                div { class: "tag-sidebar-header",
+                    h2 { "Filter by tags" }
+                    button {
+                        onclick: move |_| modal_open.set(true),
+                        "Manage tags"
+                    }
+                }
+
                 TagSearchBox { search_query }
                 ModeSwitch { }
                 span {"Showing first {TAG_LIST_LENGTH} out of {filtered_tags.len()} tags"}
@@ -272,10 +300,16 @@ fn TagList() -> Element {
                         }
                     }
                 }
+
+                if modal_open() {
+                    TagManager { modal_open }
+                }
             }
         }
     }
 }
+
+
 
 #[component]
 fn TagSearchBox(mut search_query: Signal<String>) -> Element {
@@ -293,21 +327,6 @@ fn TagSearchBox(mut search_query: Signal<String>) -> Element {
     }
 }
 
-#[component]
-fn TrackSearchBar(mut search_query: Signal<String>) -> Element {
-    rsx! {
-        div { class: "search-box",
-            position: "sticky",
-            input {
-                r#type: "search",
-                placeholder: "Search track...",
-                value: "{search_query}",
-                oninput: move |e| search_query.set(e.value()),
-            }
-        }
-
-    }
-}
 
 #[component]
 fn TopBar() -> Element {
@@ -379,6 +398,173 @@ fn TagCheckbox(tag_id: i64) -> Element {
         }
     }
 }
+
+// ------------
+// CRUD DIALOGS
+// ------------
+
+#[component]
+fn TagManager(mut modal_open: Signal<bool>) -> Element {
+    let db = use_context::<Db>();
+    let mut library = use_context::<Resource<anyhow::Result<Library>>>();
+    let mut selected_tags = use_context::<Signal<HashSet<i64>>>();
+
+    let mut new_name = use_signal(String::new);
+    let mut rename_input = use_signal(String::new);
+    let mut search = use_signal(String::new);
+    let mut target = use_signal(|| None::<(i64, String)>);
+    let mut confirming = use_signal(|| false);
+    let mut message = use_signal(|| None::<String>);
+
+    let matches: Vec<(i64, String, usize)> = {
+        let guard = library.read();
+        match &*guard {
+            Some(Ok(lib)) => search_tags(&lib.tags, &search())
+                .into_iter()
+                .take(20)
+                .cloned()
+                .collect(),
+            _ => Vec::new()
+        }
+    };
+
+    // let db_add = db.clone();
+    // let on_add = move |_| {
+    //     let name = new_name();
+    //     let pool = db_add.0.clone();
+    //     spawn(async move {
+    //        match create_tag(&pool, &name).await {
+    //            Ok(_) => {
+    //                new_name.set(String::new());
+    //                message.set(None);
+    //                library.restart();
+    //            }
+    //            Err(e) => message.set(Some(e.to_string())),
+    //        }
+    //     });
+    // };
+
+    let db_rename = db.clone();
+    let on_rename = move |_| {
+        let Some((id, _)) = target() else {  return  };
+        let updated = rename_input();
+        let pool = db_rename.0.clone();
+        spawn(async move {
+            match rename_tag(&pool, id, &updated).await {
+                Ok(_) => {
+                    rename_input.set(String::new());
+                    target.set(Some((id, updated.trim().to_string())));
+                    message.set(None);
+                    library.restart();
+                }
+                Err(e) => message.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let db_delete = db.clone();
+    let on_delete = move |_| {
+        if !confirming() {
+            confirming.set(true);
+            return ;
+        }
+        let Some((id, _)) = target() else { return  };
+        let pool = db_delete.0.clone();
+        spawn(async move {
+            match delete_tag(&pool, id).await {
+                Ok(_) => {
+                    selected_tags.write().remove(&id);
+                    target.set(None);
+                    confirming.set(false);
+                    message.set(None);
+                    library.restart()
+                }
+                Err(e) => {
+                    confirming.set(false);
+                    message.set(Some(e.to_string()))
+                },
+
+            }
+
+        });
+    };
+
+    rsx! {
+        div {
+            class: "modal-backdrop",
+            onclick: move |_| modal_open.set(false),
+
+            div {
+                class: "modal-dialog",
+                onclick: move |e| e.stop_propagation(),
+
+                // Header
+                div { class: "modal-header",
+                    h3 { "Manage tags" }
+                    button {
+                        class: "modal-close",
+                        onclick: move |_| modal_open.set(false),
+                        "x"
+                    }
+                }
+
+                if let Some(msg) = message() {
+                    div { class: "modal-message", "{msg}"}
+                }
+
+
+                section { class: "modal-section",
+                    label { "Find tag to rename or delete" }
+                    input {
+                        r#type: "search",
+                        placeholder: "Srach tags...",
+                        value: "{search}",
+                        oninput: move |e| search.set(e.value())
+                    }
+
+                    ul { class: "tag-search-results",
+                        for (id, name, count) in matches {
+                            li {
+                                key: "{id}",
+                                class: if target().as_ref().map(|t| t.0) == Some(id) { "selected "} else { "" },
+                                onclick: move |_| {
+                                    target.set(Some((id, name.clone())));
+                                    confirming.set(false);
+                                    message.set(None);
+                                },
+                                span { "{name}" }
+                                span { class: "tag-count", "{count}"}
+                            }
+                        }
+                    }
+
+                    if let Some((_, selected_name)) = target() {
+                        div { class: "target-actions",
+                            p { class: "selected-label", "Selected: {selected_name}"}
+
+                            div { class: "modal-row",
+                                input {
+                                    r#type: "text",
+                                    placeholder: "New name...",
+                                    value: "{rename_input}",
+                                    oninput: move |e| rename_input.set(e.value())
+                                }
+                                button { onclick: on_rename, "Rename" }
+                            }
+
+                            button {
+                                class: if confirming() { "btn-danger confirming"} else { "btn-danger" },
+                                onclick: on_delete,
+                                if confirming() { "Really delete?" } else { "Delete" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 // HELPERS
 fn format_duration(ms: Option<u64>) -> String {

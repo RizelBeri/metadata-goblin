@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn invert_basci() {
+    fn invert_basic() {
         let mut by_track = HashMap::new();
 
         by_track.insert(1, vec![tag(10), tag(20)]);
