@@ -1,9 +1,10 @@
 use crate::lastfm::normalize_tag;
 use crate::spotify::client::{Album, Artist, Track};
 use anyhow::{Context, bail};
-use sqlx::{Error, SqliteConnection, SqlitePool, query, query_as, sqlite::SqliteConnectOptions};
+use sqlx::{query, query_as, query_scalar, sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool};
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
+// use dioxus::html::completions::CompleteWithBraces::map;
 
 const MAX_ATTEMPT: i64 = 3;
 
@@ -535,7 +536,7 @@ pub async fn delete_tag(pool: &SqlitePool, tag_id: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
-// CREATE
+// CREATE(INSERT)
 pub async fn create_tag(pool: &SqlitePool, name: &str) -> anyhow::Result<i64> {
     let normalized_name = normalize_tag(name);
     if normalized_name.is_empty() {
@@ -554,6 +555,67 @@ pub async fn create_tag(pool: &SqlitePool, name: &str) -> anyhow::Result<i64> {
 
     Ok(result.last_insert_rowid())
 }
+
+// SUSPEND TO FUTURE IMLEMENTATION
+
+// Shenanigans
+
+/// Attaches an existing tag to a track.
+// pub async fn add_track_tag(pool: &SqlitePool, track_id: i64, tag_id: i64) -> anyhow::Result<()> {
+//     query!(
+//         "INSERT INTO track_tags (track_id, tag_id, source, source_level, score)
+//         VALUES (?, ?, 'manual', 'track', NULL)
+//         ON CONFLICT DO NOTHING",
+//         track_id,
+//         tag_id
+//     )
+//         .execute(pool)
+//         .await
+//         .map_err(map_tag_error)?;
+//
+//     Ok(())
+// }
+
+/// Removes a tag from a track (every source). The tag itself stays.
+// async fn remove_tag_to_track(pool: &SqlitePool, track_id: i64, tag_id: i64) -> anyhow::Result<()> {
+//     let result = query!(
+//         "DELETE FROM track_tags WHERE track_id = ? AND tag_id = ?",
+//         track_id,
+//         tag_id,
+//     )
+//         .execute(pool)
+//         .await?;
+//
+//     if result.rows_affected() == 0 {
+//         bail!("This track does not have that tag")
+//     }
+//
+//     Ok(())
+// }
+
+
+/// Get-or-create by name, then attach to the track. One transaction,
+/// so a failed link can't leave an orphan tag behind.
+// pub async fn add_tag_to_track(pool: &SqlitePool, track_id: i64, name: &str) -> anyhow::Result<i64> {
+//     let name = name.trim();
+//     let normalized = normalize_tag(name);
+//     if normalized.is_empty() {
+//         bail!("Tag cannot be emplty");
+//     }
+//
+//     let mut tx = pool.begin().await?;
+//
+//     let existing = query_scalar!(
+//         "SELECT id AS id FROM tags WHERE normalized_name = ?",
+//         normalized
+//     )
+//         .fetch_optional(&mut *tx)
+//         .await?;
+//
+//     let tag_id
+// }
+
+// end of shenanigans
 
 // UPDATE
 pub async fn rename_tag(pool: &SqlitePool, tag_id: i64, new_name: &str) -> anyhow::Result<()> {

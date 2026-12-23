@@ -290,7 +290,7 @@ fn TagList() -> Element {
 
                 TagSearchBox { search_query }
                 ModeSwitch { }
-                span {"Showing first {TAG_LIST_LENGTH} out of {filtered_tags.len()} tags"}
+                span {"Showing first {TAG_LIST_LENGTH} out of {filtered_tags.len().min(TAG_LIST_LENGTH)} tags"}
                 ul { class: "tag-list",
                     for (id, name, count) in filtered_tags.iter().take(TAG_LIST_LENGTH) {
                         li { key: "{id}",
@@ -428,22 +428,24 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
         }
     };
 
-    // let db_add = db.clone();
-    // let on_add = move |_| {
-    //     let name = new_name();
-    //     let pool = db_add.0.clone();
-    //     spawn(async move {
-    //        match create_tag(&pool, &name).await {
-    //            Ok(_) => {
-    //                new_name.set(String::new());
-    //                message.set(None);
-    //                library.restart();
-    //            }
-    //            Err(e) => message.set(Some(e.to_string())),
-    //        }
-    //     });
-    // };
+    // Handler: Add Tag
+    let db_add = db.clone();
+    let on_add = move |_| {
+        let name = new_name();
+        let pool = db_add.0.clone();
+        spawn(async move {
+           match create_tag(&pool, &name).await {
+               Ok(_) => {
+                   new_name.set(String::new());
+                   message.set(None);
+                   library.restart();
+               }
+               Err(e) => message.set(Some(e.to_string())),
+           }
+        });
+    };
 
+    // Handler: Rename Tag
     let db_rename = db.clone();
     let on_rename = move |_| {
         let Some((id, _)) = target() else {  return  };
@@ -462,6 +464,7 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
         });
     };
 
+    // Handler: Double-Click Delete
     let db_delete = db.clone();
     let on_delete = move |_| {
         if !confirming() {
@@ -508,16 +511,33 @@ fn TagManager(mut modal_open: Signal<bool>) -> Element {
                     }
                 }
 
+                // Error / Status
                 if let Some(msg) = message() {
                     div { class: "modal-message", "{msg}"}
                 }
 
+                section { class: "modal-section",
+                    h4 { "Add tag" }
+                    div {
+                        input {
+                            r#type: "text",
+                            placeholder: "New tag name...",
+                            value: "{new_name}",
+                            oninput: move |e| new_name.set(e.value()),
+                        }
+                        button {
+                            class: "btn-primary",
+                            onclick: on_add,
+                            "Add"
+                        },
+                    }
+                }
 
                 section { class: "modal-section",
                     label { "Find tag to rename or delete" }
                     input {
                         r#type: "search",
-                        placeholder: "Srach tags...",
+                        placeholder: "Search tags...",
                         value: "{search}",
                         oninput: move |e| search.set(e.value())
                     }

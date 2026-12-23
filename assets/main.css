@@ -961,6 +961,39 @@ button {
     font-weight: 650;
 }
 
+/* Primary action button */
+.btn-primary {
+    align-self: flex-start;
+
+    padding: 7px 12px;
+
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+
+    color: #17121f;
+    font-size: 12px;
+    font-weight: 600;
+
+    transition:
+            background var(--transition),
+            border-color var(--transition),
+            transform var(--transition);
+}
+
+.btn-primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+}
+
+.btn-primary:active {
+    transform: scale(0.97);
+}
+
+.btn-primary:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
 
 /* =========================================
    FOCUS STATES
