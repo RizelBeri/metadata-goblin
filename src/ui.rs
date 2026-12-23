@@ -1,39 +1,56 @@
+use crate::Db;
 use crate::db::{Aliases, DisplayTrack, Tag, get_tags, get_tracks, invert_indexes};
-use crate::filter::{TagIndex, tag_list};
-use crate::{Db, db};
+use crate::filter::{matching_tracks, search_tags, tag_list, Mode, TagIndex, track_search};
 use dioxus::core::Element;
 use dioxus::core_macro::component;
 use dioxus::hooks::{use_context_provider, use_signal};
 use dioxus::prelude::*;
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
 
 
 // Structure that hold all info from DB for UI
 pub struct Library {
-    pub tracks: Vec<DisplayTrack>,          // all tracks
-    pub by_track: HashMap<i64, Vec<Tag>>,   // track_id -> ids tags
-    pub index: TagIndex,                    // tag_id -> set of tracks ids
-    pub tags: Vec<(i64, String, usize)>     // sidebar list: (tag_id, name, track count)
+    pub tracks: Vec<DisplayTrack>,        // all tracks
+    pub by_track: HashMap<i64, Vec<Tag>>, // track_id -> ids tags
+    pub index: TagIndex,                  // tag_id -> set of tracks ids
+    pub tags: Vec<(i64, String, usize)>,  // sidebar list: (tag_id, name, track count)
 }
 
 impl Library {
-    pub async fn load(pool: &SqlitePool, aliases: &Aliases) -> anyhow::Result<Self> {
-        let tracks = get_tracks(pool).await?;
-        let by_track = get_tags(pool, aliases).await?;
+    pub async fn load(pool: SqlitePool, aliases: Aliases) -> anyhow::Result<Self> {
+        let tracks = get_tracks(&pool).await?;
+        let by_track = get_tags(&pool, &aliases).await?;
         let index = invert_indexes(&by_track);
         let tags = tag_list(&by_track, &index);
-        Ok(Self { tracks, by_track, index, tags})
+        Ok(Self {
+            tracks,
+            by_track,
+            index,
+            tags,
+        })
     }
 }
 
-
 #[component]
 pub fn MainLayout(db: Db) -> Element {
-    use_context_provider(|| db);
+    let library = use_resource(move || {
+        let pool = db.0.clone();
+        async move {
+            let aliases = Aliases::default();
+            Library::load(pool, aliases).await
+        }
+    });
+    use_context_provider(|| library);
 
     let selected_track = use_signal(|| None::<DisplayTrack>);
     use_context_provider(|| selected_track);
+
+    let selected_tags: Signal<HashSet<i64>> = Signal::new(HashSet::new());
+    use_context_provider(|| selected_tags);
+    let _mode: Signal<Mode> = Signal::new(Mode::AND);
+    use_context_provider(|| _mode);
 
     rsx! {
         header {
@@ -69,30 +86,42 @@ pub fn MainLayout(db: Db) -> Element {
 
 #[component]
 fn TrackList() -> Element {
-    let db = use_context::<Db>();
+    let library = use_context::<Resource<anyhow::Result<Library>>>();
+    let guard = library.read();
+
     println!("TrackList rendered!");
 
-    let track_pool = use_resource(move || {
-        let pool = db.0.clone();
-        async move { db::get_tracks(&pool).await }
-    });
+    let search_query = use_signal(String::new);
 
-    let state = track_pool.read();
-    match &*state {
+    let _mode = use_context::<Signal<Mode>>();
+    let selected_tags = use_context::<Signal<HashSet<i64>>>();
+
+    match &*guard {
         None => rsx! { "counting... " },
         Some(Err(e)) => rsx! { "query error {e}" },
-        Some(Ok(tracks)) => rsx! {
-            TrackSearchBar {}
+        Some(Ok(lib)) => {
+            let matching_tracks = matching_tracks(
+                &lib.index,
+                &*selected_tags.read(),
+                *_mode.read()
+            );
 
-            ul { class: "track-list",
-                for track in tracks {
-                    TrackListItem {
-                        key: "{track.track_id}",
-                        track: track.clone()
+            let filtered_tracks = track_search(&lib.tracks, matching_tracks.as_ref(), &*search_query.read());
+
+            rsx! {
+
+                TrackSearchBar {search_query}
+
+                ul { class: "track-list",
+                    for track in filtered_tracks {
+                        TrackListItem {
+                            key: "{track.track_id}",
+                            track: track.clone()
+                        }
                     }
                 }
             }
-        },
+        }
     }
 }
 
@@ -155,49 +184,33 @@ fn TrackInfoItem(track: DisplayTrack) -> Element {
 
 #[component]
 fn TagList() -> Element {
-    let db = use_context::<Db>();
     let search_query = use_signal(String::new);
 
-    let mut tags_res = use_resource(move || {
-        let pool = db.0.clone();
-        async move { db::get_display_tags(&pool).await }
-    });
+    let library = use_context::<Resource<anyhow::Result<Library>>>();
+    let guard = library.read();
 
-    match &*tags_res.read() {
-        None => rsx! { "Loading tags" },
-        Some(Err(e)) => rsx! { "Error loading tags {e}" },
-        Some(Ok(None)) => rsx! { "No tags found" },
-        Some(Ok(Some(tags))) => {
-            let search = search_query().to_string().to_lowercase();
-            let filtered_tags = tags
-                .iter()
-                .filter(|tag| tag.to_lowercase().contains(&search));
+    match &*guard {
+        // None => rsx! { "Loading tags" },
+        // Some(Err(e)) => rsx! { "Error loading tags {e}" },
+        // Some(Ok(None)) => rsx! { "No tags found" },
+        // Some(Ok(Some(tags))) => {
+        None => rsx! { "Loading tags... " },
+        Some(Err(e)) => rsx! { "query error {e}" },
+        Some(Ok(lib)) => {
+            let filtered_tags = search_tags(&lib.tags, &search_query());
 
             rsx! {
                 TagSearchBox { search_query }
+                ModeSwitch { }
                 ul { class: "tag-list",
-                    for tag in filtered_tags {
-                        li { key: "{tag}",
-                            Checkbox {}
-                            span { "{tag}" }}
+                    for (id, name, count) in filtered_tags {
+                        li { key: "{id}",
+                            TagCheckbox { tag_id: *id }
+                            span { "{name}" }
+                            span { "{count}" }
+                        }
                     }
                 }
-            }
-        }
-    }
-}
-
-#[component]
-fn Checkbox() -> Element {
-    // let db = use_context::<Db>();
-    let mut checked = use_signal(|| false);
-
-    rsx! {
-        label {
-            input {
-                r#type: "checkbox",
-                checked: checked(),
-                oninput: move |_| checked.set(!checked()),
             }
         }
     }
@@ -220,14 +233,18 @@ fn TagSearchBox(mut search_query: Signal<String>) -> Element {
 }
 
 #[component]
-fn TrackSearchBar() -> Element {
+fn TrackSearchBar(mut search_query: Signal<String>) -> Element {
     rsx! {
         div { class: "search-box",
+            position: "sticky",
             input {
                 r#type: "search",
                 placeholder: "Search track...",
+                value: "{search_query}",
+                oninput: move |e| search_query.set(e.value()),
             }
         }
+
     }
 }
 
@@ -260,8 +277,49 @@ fn ThemeButton() -> Element {
     }
 }
 
-// HELPERS
+#[component]
+fn ModeSwitch() -> Element {
+    let mut _mode = use_context::<Signal<Mode>>();
 
+    rsx! {
+        select {
+            onchange: move |e| {
+                let next = match e.value().as_str() {
+                    "or" => Mode::OR,
+                    _ => Mode::AND,
+                };
+                _mode.set(next);
+            },
+            option { value: "and", selected: *_mode.read() == Mode::AND, "All selected tags"}
+            option { value: "or", selected: *_mode.read() == Mode::OR, "Any selected tag"}
+        }
+    }
+}
+
+#[component]
+fn TagCheckbox(tag_id: i64) -> Element {
+    let mut selected = use_context::<Signal<HashSet<i64>>>();
+
+    rsx! {
+        label {
+            input {
+                r#type: "checkbox",
+                checked: selected.read().contains(&tag_id),
+                oninput: move |e| {
+                    let mut set = selected.write();
+                    if e.checked() {
+                        set.insert(tag_id);
+                    } else {
+                        set.remove(&tag_id);
+                    }
+                    println!("{:?}", *set);
+                },
+            }
+        }
+    }
+}
+
+// HELPERS
 fn format_duration(ms: Option<u64>) -> String {
     match ms {
         Some(ms) => {

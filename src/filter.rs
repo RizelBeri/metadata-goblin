@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 pub type TagIndex = HashMap<i64, HashSet<i64>>; // HashMap<tag_id, HashSet<track_id>>
 
-enum Mode {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
     AND,
     OR,
 }
@@ -18,7 +19,7 @@ enum Mode {
 /// Option AND return if tracks have all chosen tags
 ///
 /// Option OR if one tag is enough
-fn matching_tracks(
+pub fn matching_tracks(
     index: &TagIndex,
     selected: &HashSet<i64>, // tags id
     mode: Mode,
