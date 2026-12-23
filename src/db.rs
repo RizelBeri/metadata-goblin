@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use crate::spotify::client::{Album, Artist, Track};
-use anyhow::Context;
-use sqlx::{query_as, sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool};
+use anyhow::{bail, Context};
+use sqlx::{query_as, sqlite::SqliteConnectOptions, Error, SqliteConnection, SqlitePool, query};
 use std::str::FromStr;
 
 const MAX_ATTEMPT: i64 = 3;
@@ -494,6 +494,23 @@ pub async fn get_display_tags(pool: &SqlitePool) -> anyhow::Result<Option<Vec<St
     }
     else { Ok(Some(tags)) }
 }
+
+// CRUD for tag
+
+
+// DELETE
+pub async fn delete_tag(pool: &SqlitePool, tag_id: i64) -> anyhow::Result<()>{
+    let mut tx = pool.begin().await?;
+    let result = query!("DELETE FROM tags WHERE id = ?", tag_id).execute(&mut *tx).await?;
+    if result.rows_affected() == 0 {
+        bail!("No tags with id {} found", tag_id);
+    }
+    tx.commit().await?;
+
+    Ok(())
+}
+
+
 
 #[cfg(test)]
 mod tests {
