@@ -8,8 +8,6 @@ use dioxus::prelude::*;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 
-
-
 // Structure that hold all info from DB for UI
 pub struct Library {
     pub tracks: Vec<DisplayTrack>,        // all tracks
@@ -33,6 +31,10 @@ impl Library {
     }
 }
 
+const PAGE_SIZE: usize = 100;
+const MAX_VISIBLE_TAGS: usize = 15;
+const TAG_LIST_LENGTH: usize = 100;
+
 #[component]
 pub fn MainLayout(db: Db) -> Element {
     let library = use_resource(move || {
@@ -49,8 +51,8 @@ pub fn MainLayout(db: Db) -> Element {
 
     let selected_tags: Signal<HashSet<i64>> = Signal::new(HashSet::new());
     use_context_provider(|| selected_tags);
-    let _mode: Signal<Mode> = Signal::new(Mode::AND);
-    use_context_provider(|| _mode);
+    let mode: Signal<Mode> = Signal::new(Mode::AND);
+    use_context_provider(|| mode);
 
     rsx! {
         header {
@@ -89,35 +91,74 @@ fn TrackList() -> Element {
     let library = use_context::<Resource<anyhow::Result<Library>>>();
     let guard = library.read();
 
-    println!("TrackList rendered!");
-
     let search_query = use_signal(String::new);
 
-    let _mode = use_context::<Signal<Mode>>();
+    let mode = use_context::<Signal<Mode>>();
     let selected_tags = use_context::<Signal<HashSet<i64>>>();
+
+    let mut page = use_signal(|| 0usize);
+    use_effect(move || {
+        let _ = selected_tags.read();
+        let _ = mode.read();
+        let _ = search_query.read();
+
+        page.set(0);
+    });
 
     match &*guard {
         None => rsx! { "counting... " },
         Some(Err(e)) => rsx! { "query error {e}" },
         Some(Ok(lib)) => {
-            let matching_tracks = matching_tracks(
+            let matching = matching_tracks(
                 &lib.index,
                 &*selected_tags.read(),
-                *_mode.read()
+                *mode.read()
             );
 
-            let filtered_tracks = track_search(&lib.tracks, matching_tracks.as_ref(), &*search_query.read());
+            let filtered_tracks = track_search(&lib.tracks, matching.as_ref(), &*search_query.read());
+
+            let total = filtered_tracks.len();
+            let last_page = total.div_ceil(PAGE_SIZE).saturating_sub(1);
+            let current = page().min(last_page);
+
+            let visible_tracks = filtered_tracks
+                .iter()
+                .copied()
+                .skip(current * PAGE_SIZE)
+                .take(PAGE_SIZE);
+
+            let label = if total == 0 {
+                "No results".to_string()
+            } else {
+                let start = current * PAGE_SIZE + 1;
+                let end = ((current + 1) * PAGE_SIZE).min(total);
+                format!("{start}-{end} of {total}")
+            };
 
             rsx! {
 
                 TrackSearchBar {search_query}
 
                 ul { class: "track-list",
-                    for track in filtered_tracks {
+                    for track in visible_tracks {
                         TrackListItem {
                             key: "{track.track_id}",
                             track: track.clone()
                         }
+                    }
+                }
+
+                div { class: "pagination",
+                    button {
+                        disabled: current == 0,
+                        onclick: move |_| page.set(current.saturating_sub(1)),
+                        "Prev"
+                    }
+                    span { "{label}" }
+                    button {
+                        disabled: current >= last_page,
+                        onclick: move |_| page.set(current + 1),
+                        "Next"
                     }
                 }
             }
@@ -149,11 +190,20 @@ fn TrackListItem(track: DisplayTrack) -> Element {
 
 #[component]
 fn TrackInfoItem(track: DisplayTrack) -> Element {
+    let library = use_context::<Resource<anyhow::Result<Library>>>();
+    let guard = library.read();
+
+    let Some(Ok(lib)) = &*guard else {
+        return rsx! {};
+    };
+
+    let tags = lib.by_track.get(&track.track_id);
+
     rsx! {
         div { class: "track-info-box",
             img {
                 src: track.cover_url.as_deref().unwrap_or(""),
-                alt: "Example image"
+                alt: ""
             }
 
             h3 { "TITLE" }
@@ -162,18 +212,32 @@ fn TrackInfoItem(track: DisplayTrack) -> Element {
             h3 { "ARTIST" }
             h2 { "{track.artist.as_deref().unwrap_or(\"Unknown Artist\")}" }
 
-            h3 { "ABLUM" }
+            h3 { "ALBUM" }
             h2 { "{track.album_title.as_deref().unwrap_or(\"Single\")}" }
+
+            h3 { "TAGS" }
+            if let Some(tags) = tags.filter(|t| !t.is_empty()) {
+                div { class: "tag-chips",
+                    for tag in tags.iter().take(MAX_VISIBLE_TAGS) {
+                        span {
+                            key: "{tag.tag_id}",
+                            class: "chip {tag.source_level}", // {score_strength(tag.score)}
+                            "{tag.name}"
+                        }
+                    }
+                }
+            } else {
+                p { class: "muted", "No tags" }
+            }
         }
 
         details {
-            h2 {}
-
             h2 { }
             p { "Duration in ms: {track.duration_ms.unwrap_or(0)} "}
             p { "Duration in sec: {format_duration(track.duration_ms)} "}
             p { "Explicit: {track.explicit}"}
 
+            h2 { }
 
             h3{ "Enrichment" }
             p { "Status: {track.status.as_deref().unwrap_or(\"Unknown Status\")}" }
@@ -190,10 +254,6 @@ fn TagList() -> Element {
     let guard = library.read();
 
     match &*guard {
-        // None => rsx! { "Loading tags" },
-        // Some(Err(e)) => rsx! { "Error loading tags {e}" },
-        // Some(Ok(None)) => rsx! { "No tags found" },
-        // Some(Ok(Some(tags))) => {
         None => rsx! { "Loading tags... " },
         Some(Err(e)) => rsx! { "query error {e}" },
         Some(Ok(lib)) => {
@@ -202,8 +262,9 @@ fn TagList() -> Element {
             rsx! {
                 TagSearchBox { search_query }
                 ModeSwitch { }
+                span {"Showing first {TAG_LIST_LENGTH} out of {filtered_tags.len()} tags"}
                 ul { class: "tag-list",
-                    for (id, name, count) in filtered_tags {
+                    for (id, name, count) in filtered_tags.iter().take(TAG_LIST_LENGTH) {
                         li { key: "{id}",
                             TagCheckbox { tag_id: *id }
                             span { "{name}" }
@@ -279,19 +340,20 @@ fn ThemeButton() -> Element {
 
 #[component]
 fn ModeSwitch() -> Element {
-    let mut _mode = use_context::<Signal<Mode>>();
+    let mut mode = use_context::<Signal<Mode>>();
 
     rsx! {
-        select {
+        select { class: "tag_search_mod",
+            position: "sticky",
             onchange: move |e| {
                 let next = match e.value().as_str() {
                     "or" => Mode::OR,
                     _ => Mode::AND,
                 };
-                _mode.set(next);
+                mode.set(next);
             },
-            option { value: "and", selected: *_mode.read() == Mode::AND, "All selected tags"}
-            option { value: "or", selected: *_mode.read() == Mode::OR, "Any selected tag"}
+            option { value: "and", selected: *mode.read() == Mode::AND, "All selected tags"}
+            option { value: "or", selected: *mode.read() == Mode::OR, "Any selected tag"}
         }
     }
 }
@@ -312,7 +374,6 @@ fn TagCheckbox(tag_id: i64) -> Element {
                     } else {
                         set.remove(&tag_id);
                     }
-                    println!("{:?}", *set);
                 },
             }
         }
